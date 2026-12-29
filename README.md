@@ -65,6 +65,47 @@
 
 ---
 
+## 🎙️ 进阶：配合 Codex 使用原项目自动朗读
+
+本桌面版完整保留了上游 `HachiMic` 的全部本地接口（`/api/reading`、`/api/instance`）与 [HachiMic/examples/codex_voice.py](HachiMic/examples/codex_voice.py) 脚本。如果你正在使用 Codex，可以直接按原项目文档 [HachiMic/docs/codex-voice.md](HachiMic/docs/codex-voice.md) 启用自动朗读，只需注意将以下两处路径对齐到桌面版的便携目录（假设安装目录为 `D:\HachiMic`）：
+
+1. **保持本桌面客户端在运行状态**（最小化到右下角托盘即可，默认监听 `127.0.0.1:8794`）。
+2. **对齐 `VOICE_HOME` 与 Python 路径**：
+   - Python 路径：`D:\HachiMic\venv-qwen\Scripts\python.exe`
+   - 数据目录环境变量：`VOICE_HOME=D:\HachiMic\hachimic-home`（默认端口 `VOICE_PORT=8794`）
+
+**前台监听示例（PowerShell，在 Codex 项目根目录执行）：**
+
+```powershell
+$env:VOICE_HOME = "D:\HachiMic\hachimic-home"
+$env:VOICE_PORT = "8794"
+& "D:\HachiMic\venv-qwen\Scripts\python.exe" -I -B "D:\HachiMic\HachiMic\examples\codex_voice.py" listen --resident --stream
+```
+
+**项目 `.codex/hooks.json` 中 `Stop` 命令示例：**
+
+```json
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cmd /c \"set VOICE_HOME=D:\\HachiMic\\hachimic-home&& set VOICE_PORT=8794&& \"D:\\HachiMic\\venv-qwen\\Scripts\\python.exe\" -I -B \"D:\\HachiMic\\HachiMic\\examples\\codex_voice.py\" event\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+> 详细安全规则（`朗读：` 前缀、单行 240 字限制与 15 分钟授权机制）请直接查阅 [HachiMic/docs/codex-voice.md](HachiMic/docs/codex-voice.md)。
+
+---
+
 ## 🛠 开发者：从源码运行与打包
 
 如果你想自己修改代码或自行打包 `.exe` 安装程序：
