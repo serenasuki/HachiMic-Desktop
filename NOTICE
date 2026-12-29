@@ -1,0 +1,49 @@
+HachiMic Desktop Client (HachiMic 配音工作室 · Windows 桌面版)
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+====================================================================
+1. Upstream Attribution (Apache-2.0)
+====================================================================
+This project is a Windows desktop client wrapper and UX distribution
+based on the open-source project HachiMic:
+
+  Upstream repository: https://github.com/Hajimi0721owo/HachiMic
+  Upstream license:    Apache License 2.0 (retained in HachiMic/LICENSE)
+
+Summary of desktop additions & modifications (implemented via a
+non-destructive runtime overlay in `client/` and custom frontend assets
+in `HachiMic/web/`):
+- Added native Windows desktop host (`client/hachimic_desktop.py`) based
+  on pywebview (WebView2) with splash screen, single-instance activation,
+  and clean port/lock lifecycle management.
+- Added native Windows System Tray support (`client/tray_manager.py`)
+  and close-button confirmation dialog (minimize to tray vs exit).
+- Added non-destructive runtime overlay (`client/desktop_overlay.py`)
+  providing custom auto-export directory, Chinese filename sanitization,
+  WAV/MP3 export via FFmpeg, Explorer file reveal, configurable GPU VRAM
+  limit slider, NTFS-hardlink-aware cache cleanup, and sanitized
+  diagnostic report generation.
+- Added hardware diagnostics & guided one-click environment/model
+  installer (`client/hardware_check.py`, `client/installer_engine.py`,
+  `installer/bootstrap.ps1`, `installer/setup_gui.py`) with China mirror
+  fallbacks, VC++ / WebView2 / FFmpeg checks, and SenseVoice ASR setup.
+- Added upstream auto-updater (`client/updater.py`) with backup &
+  one-click rollback.
+- Added native zero-console launcher (`installer/launcher.cs`) and Inno
+  Setup 6 installer script (`installer/HachiMicSetup.iss`).
+- Added light/dark desktop themes and interactive assistant overlay
+  (`HachiMic/web/styles/gemini-theme.css`, `HachiMic/web/gemini-client.js`,
+  `HachiMic/web/theme-boot.js`, `HachiMic/web/art/gemini/`).
+
+====================================================================
+2. Third-Party Licenses & Credits
+====================================================================
+- HachiMic preset reference audio licensing terms are preserved in:
+  HachiMic/presets/LICENSE.md
+- Tabler Icons (MIT License) notice is preserved in:
+  HachiMic/web/art/TABLER-LICENSE.txt
+- TTS & ASR models downloaded at runtime by the user:
+  - Qwen3-TTS (Qwen Team, Alibaba)
+  - SenseVoice INT8 via sherpa-onnx (k2-fsa)
+- Desktop mascot character styling inspiration credits artist @ZipZipPipe
+  (strictly non-commercial, free open-source sharing).

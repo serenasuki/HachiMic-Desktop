@@ -1,0 +1,73 @@
+{
+  "models": {
+    "tts": {
+      "repo": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+      "revision": "fd4b254389122332181a7c3db7f27e918eec64e3",
+      "label": "Qwen3-TTS 1.7B · 复刻音色与文字配音"
+    },
+    "tts06": {
+      "repo": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+      "revision": "5d83992436eae1d760afd27aff78a71d676296fc",
+      "label": "Qwen3-TTS 0.6B · 复刻音色与文字配音"
+    },
+    "asr": {
+      "repo": "csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
+      "revision": "2365baeacb507f821a0c8120fcee3d484dba7a07",
+      "label": "SenseVoice · 听写与核对读音"
+    }
+  },
+  "profiles": {
+    "cpu-06": {
+      "device": "cpu",
+      "model": "tts06",
+      "backend": "cpu"
+    },
+    "cuda-17": {
+      "device": "cuda",
+      "model": "tts",
+      "backend": "cu128"
+    },
+    "cuda-06": {
+      "device": "cuda",
+      "model": "tts06",
+      "backend": "cu128"
+    }
+  },
+  "uv": {
+    "version": "0.11.26",
+    "url": "https://files.pythonhosted.org/packages/d0/13/9c588226d5b478328d739e654944430719f3ffe8999d6a24d425ec9664ab/uv-0.11.26-py3-none-win_amd64.whl",
+    "size": 26909320,
+    "sha256": "d95567e9470dc48ff03265f420c3c6973f6437f18a79d5e00b6eb4b2d9379907"
+  },
+  "disk_margin_bytes": 256000000,
+  "windows_runtime": {
+    "package_multiplier": 3,
+    "base_bytes": 800000000
+  },
+  "mac": {
+    "tools": {
+      "python": {
+        "version": "3.12.16",
+        "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-aarch64-apple-darwin-install_only.tar.gz",
+        "size": 22885300,
+        "sha256": "8f49cf65aeaf5f9e412ba809c8fd298bdd062e51995dcbe68fc566d70495ead4",
+        "reserve_bytes": 200000000
+      },
+      "uv": {
+        "version": "0.11.26",
+        "url": "https://files.pythonhosted.org/packages/7b/5e/cf7b94ed3b1932c2a62573dcd388ad6c1da5c52111cd71ab7f20faa4a0aa/uv-0.11.26-py3-none-macosx_11_0_arm64.whl",
+        "size": 22949576,
+        "sha256": "7b6d078d2ce83897884c2330c0676f27be4bf3d223fb2a409460f579fb5f0a98",
+        "reserve_bytes": 100000000
+      }
+    },
+    "package_estimate_bytes": 155000000,
+    "runtime_reserve_bytes": 3500000000
+  },
+  "package_bytes": {
+    "common": 216913880,
+    "asr": 19651146,
+    "cpu": 114144540,
+    "cu128": 2869361647
+  }
+}

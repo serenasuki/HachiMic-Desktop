@@ -1,0 +1,25 @@
+# Local runtime environments & downloaded models (installed on user's PC)
+venv-*/
+.venv/
+models/
+tools/
+
+# User data, takes, voices, backups & logs
+hachimic-home/
+logs/
+*.log
+
+# Build outputs & compiled binaries (distributed via GitHub Releases)
+dist/
+build/
+HachiMic配音工作室.exe
+*.lnk
+
+# Python & OS caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.DS_Store
+Thumbs.db
+desktop.ini
