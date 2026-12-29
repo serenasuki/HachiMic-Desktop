@@ -45,5 +45,5 @@ in `HachiMic/web/`):
 - TTS & ASR models downloaded at runtime by the user:
   - Qwen3-TTS (Qwen Team, Alibaba)
   - SenseVoice INT8 via sherpa-onnx (k2-fsa)
-- Desktop mascot character styling inspiration credits artist @ZipZipPipe
+- Desktop mascot character styling inspiration credits creator @ZipZipPipe
   (strictly non-commercial, free open-source sharing).

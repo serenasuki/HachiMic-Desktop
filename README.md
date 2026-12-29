@@ -130,4 +130,4 @@ powershell -ExecutionPolicy Bypass -File .\installer\build_installer.ps1
 - 本项目遵循 **[Apache License 2.0](LICENSE)** 开源协议，详细修改与第三方声明见 **[NOTICE](NOTICE)**。
 - 核心语音引擎、预设参考音色及基础 Web 界面来自上游开源项目 **[Hajimi0721owo/HachiMic](https://github.com/Hajimi0721owo/HachiMic)**（Apache-2.0），向原作者致谢！原项目预设音频使用条款保留在 [HachiMic/presets/LICENSE.md](HachiMic/presets/LICENSE.md)。
 - 底层语音模型与听写组件分别使用开源的 **Qwen3-TTS** 与 **SenseVoice (sherpa-onnx)**。
-- 桌面小看板与头像的发型、配色视觉灵感致谢画师 **@ZipZipPipe**（本项目完全开源免费、非商业用途；如涉及权益问题请联系我们第一时间替换）。
+- 桌面小看板与头像的发型、配色视觉灵感致谢博主 **@ZipZipPipe**（本项目完全开源免费、非商业用途；如涉及权益问题请联系我们第一时间替换）。
