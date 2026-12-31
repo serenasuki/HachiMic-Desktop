@@ -112,7 +112,8 @@ WIZARD_HTML = r"""<!doctype html>
   .dot.err { background: #ef4444; box-shadow: 0 0 0 3px rgba(239,68,68,.15); }
   .card-val { font-weight: 600; font-size: 13px; margin-top: 3px; }
   .card-sub { font-size: 11.5px; color: var(--mute); margin-top: 2px; word-break: break-word; }
-  .profiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 16px; }
+  .profiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px; }
+  @media (max-width: 640px) { .profiles { grid-template-columns: 1fr; } }
   .pcard {
     font: inherit; color: inherit; text-align: left; padding: 13px 14px; border-radius: 16px; background: var(--paper);
     border: 1.5px solid var(--line); cursor: pointer; display: flex; flex-direction: column; gap: 6px;
@@ -202,7 +203,7 @@ async function loadDiag() {
     </div>`).join('');
   const profiles = diag.profiles.map(p => {
     const tClass = p.recommended ? 'rec' : (p.status === 'ready' ? '' : 'warn');
-    const modelName = (p.hf_repo || '').split('/').pop() || p.model_label || '';
+    const modelName = p.model_id || (p.hf_repo || '').split('/').pop() || p.model_label || '';
     return `<button type="button" class="pcard ${p.id === selectedProfile ? 'sel' : ''}" data-id="${esc(p.id)}">
       <div class="row"><strong>${esc(p.short)}</strong>
         <span class="tag ${tClass}">${esc(p.installed ? '已就绪 · ' + p.status_text : p.status_text)}</span></div>
@@ -226,7 +227,7 @@ async function loadDiag() {
     <div class="bar">
       <div class="opts">
         <label>下载通道：<select id="src">
-          <option value="modelscope" ${selectedSource==='modelscope'?'selected':''}>国内高速通道（ModelScope · 推荐）</option>
+          <option value="modelscope" ${selectedSource==='modelscope'?'selected':''}>国内高速通道（ModelScope / hf-mirror · 推荐）</option>
           <option value="huggingface" ${selectedSource==='huggingface'?'selected':''}>海外官方通道（HuggingFace）</option>
         </select></label>
         <label style="display:inline-flex;gap:6px;align-items:center;cursor:pointer">

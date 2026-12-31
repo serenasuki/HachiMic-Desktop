@@ -1,7 +1,7 @@
 """Non-destructive runtime overlay for HachiMic Desktop Client.
 
 Keeps every desktop enhancement (auto-export directory, Chinese filename sanitization &
-anti-overwrite, configurable GPU VRAM limit, hardware wizard, one-click
+anti-overwrite, 3.6 GiB VRAM guard protecting other GPU apps, hardware wizard, one-click
 installer, custom theme/mascot injection, and upstream auto-updater APIs) working
 seamlessly even after `HachiMic/` is updated to any newer upstream version from
 https://github.com/Hajimi0721owo/HachiMic.
@@ -67,9 +67,10 @@ def wav_to_mp3(wav_bytes: bytes) -> bytes:
 
 def build_diagnostic_report(studio=None) -> str:
     """Build a privacy-sanitized plaintext diagnostic report for troubleshooting."""
-    from client import hardware_check as hw, updater
+    from client import client_updater, hardware_check as hw, updater
     diag = hw.run_diagnostics(check_network=False)
     upd = updater.GLOBAL_UPDATER.summary()
+    cupd = client_updater.CLIENT_UPDATER.summary()
     home_str = str(Path.home())
     base_str = str(hw.BASE_DIR)
 
@@ -85,19 +86,28 @@ def build_diagnostic_report(studio=None) -> str:
         f"{gpu['name']} ({gpu['vram_total_gb']} GB VRAM, CC {gpu['compute_cap']}, Driver {gpu['driver_version']})"
         if gpu else "无可用 NVIDIA 独显"
     )
+    vk_primary = (diag.get("vulkan") or {}).get("primary")
+    vk_line = (
+        f"{vk_primary['name']} ({vk_primary['vendor']}, {vk_primary['type']}, API {vk_primary['api']})"
+        if vk_primary else "未检测到可用 Vulkan GPU"
+    )
     env = diag.get("env") or {}
+    ggml_rt = diag.get("ggml_runtime") or {}
     lines = [
         "=== HachiMic 桌面客户端诊断报告（已脱敏） ===",
         f"时间: {time.strftime('%Y-%m-%d %H:%M:%S')}",
-        f"上游版本: {upd.get('current_version') or 'unknown'} (通道: {upd.get('channel')}, 提交: {upd.get('current_commit') or '-'})",
+        f"客户端版本: {cupd.get('current_version') or 'unknown'} (最新: {cupd.get('latest_version') or '-'})",
+        f"上游核心版本: {upd.get('current_version') or 'unknown'} (通道: {upd.get('channel')}, 提交: {upd.get('current_commit') or '-'})",
         f"操作系统: {diag.get('os', {}).get('label', '')}",
         f"CPU / 内存: {diag.get('cpu_ram', {}).get('name', '')} | {diag.get('cpu_ram', {}).get('physical_cores', '?')} 核 / {diag.get('cpu_ram', {}).get('ram_gb', '?')} GB",
-        f"显卡: {gpu_line}",
+        f"NVIDIA 显卡: {gpu_line}",
+        f"Vulkan 显卡: {vk_line}",
         f"磁盘剩余: {diag.get('disk_free_gb', '?')} GB",
         f"推荐方案 / 当前方案: {diag.get('recommended_profile')} / {diag.get('current_profile') or '未配置'} (PyTorch index: {diag.get('pytorch_index')})",
         f"Python 环境: torch={env.get('torch') or '未安装'}, cuda_ready={env.get('cuda_ready')}, qwen_tts={env.get('qwen_tts')}, pywebview={env.get('pywebview')}",
+        f"GGML/Vulkan 引擎: {'已就绪' if ggml_rt.get('installed') else '未安装'} (vulkan_dll={bool(ggml_rt.get('vulkan_dll'))})",
         f"运行库: WebView2={diag.get('webview2', {}).get('version') or '缺失'} | VC++={diag.get('vcredist', {}).get('version') or '缺失'} | FFmpeg={'已就绪' if diag.get('ffmpeg', {}).get('installed') else '缺失'}",
-        f"模型状态: 0.6B={'就绪' if diag.get('models', {}).get('tts06', {}).get('installed') else '未下载'} | 1.7B={'就绪' if diag.get('models', {}).get('tts', {}).get('installed') else '未下载'}",
+        f"模型状态: 0.6B={'就绪' if diag.get('models', {}).get('tts06', {}).get('installed') else '未下载'} | 1.7B={'就绪' if diag.get('models', {}).get('tts', {}).get('installed') else '未下载'} | 0.6B-Q8-GGUF={'就绪' if diag.get('models', {}).get('gguf06', {}).get('installed') else '未下载'}",
     ]
     if studio is not None:
         exp = studio.archive.export_config()
@@ -179,6 +189,8 @@ def _safe_cache_targets() -> list[Path]:
         hw.VOICE_HOME / "update_staging",
         hw.VOICE_HOME / "rollback_staging",
         hw.VOICE_HOME / "update_download.zip",
+        hw.VOICE_HOME / "client_update_staging",
+        hw.VOICE_HOME / "client_update_download.zip",
     ]
 
 
@@ -585,6 +597,26 @@ def _patch_torch_engine():
     TorchSpeech._gemini_vram_guard = True
 
 
+def _patch_engine():
+    from studio import engine as hachi_engine, renders as hachi_renders
+
+    if getattr(hachi_engine, "_gemini_ggml_overlay", False):
+        return
+    orig_create = hachi_engine.create_speech
+
+    def wrapped_create_speech(folder, device):
+        if device in {"vulkan", "ggml-cpu"}:
+            from client.ggml_engine import GgmlSpeech
+            return GgmlSpeech(folder, device)
+        return orig_create(folder, device)
+
+    hachi_engine.create_speech = wrapped_create_speech
+    # renders.py imports `create_speech` by name at module import time; patch its reference too.
+    if hasattr(hachi_renders, "create_speech"):
+        hachi_renders.create_speech = wrapped_create_speech
+    hachi_engine._gemini_ggml_overlay = True
+
+
 def _patch_service():
     from studio import models, service as hachi_service
     from studio.library import Library
@@ -598,9 +630,49 @@ def _patch_service():
     orig_status = Studio.status
     orig_act = Studio.act
 
+    GGML_PROFILES = {"vulkan-06": "vulkan", "ggml-cpu-06": "ggml-cpu"}
+
+    def _resolve_gguf_folder(cfg: dict) -> Path | None:
+        from client import hardware_check as hw
+        candidates = []
+        raw = cfg.get("gguf06")
+        if isinstance(raw, str) and raw.strip():
+            candidates.append(Path(raw.strip()))
+        candidates.append(hw.MODELS_DIR / "Qwen3-TTS-0.6B-GGUF-Q8")
+        for cand in candidates:
+            if (cand / hw.GGUF_TALKER_FILE).is_file() and (cand / hw.GGUF_CODEC_FILE).is_file():
+                return cand
+        return None
+
     def wrapped_init(self):
-        cfg = config()
-        missing_profile = WINDOWS and cfg.get("profile") not in CATALOG["profiles"]
+        cfg = hachi_service.config()
+        prof = cfg.get("profile")
+        if WINDOWS and prof in GGML_PROFILES:
+            orig_cfg_fn = hachi_service.config
+            shim_cfg = {**cfg, "profile": "cpu-06", "diagnostic": True}
+            hachi_service.config = lambda: shim_cfg
+            try:
+                orig_init(self)
+            finally:
+                hachi_service.config = orig_cfg_fn
+            from client import hardware_check as hw
+            self.profile = prof
+            # Re-enable bundled preset voice (diagnostic=True skips it inside orig_init).
+            if self.library.builtin is None:
+                self.library = Library(models.preset(cfg))
+                self.renders.library = self.library
+                self.preset_source = "external" if "kimi" in cfg else ("bundled" if self.library.builtin is not None else "missing")
+            self.renders.device = GGML_PROFILES[prof]
+            gguf_dir = _resolve_gguf_folder(cfg)
+            self.renders.folder = gguf_dir if (gguf_dir and hw._check_ggml_runtime().get("installed")) else None
+            # Restore ASR if enabled in user settings
+            if cfg.get("with_asr"):
+                asr = models.locate("asr", cfg, verify=WINDOWS)
+                if asr:
+                    self.recognition.folder = asr
+            return
+
+        missing_profile = WINDOWS and prof not in CATALOG["profiles"]
         if not missing_profile:
             return orig_init(self)
         # Allow booting in setup-needed mode even on unmodified upstream service.py.
@@ -614,14 +686,15 @@ def _patch_service():
         self.profile = None
 
     def wrapped_status(self):
-        from client import updater
+        from client import client_updater, updater
         st = orig_status(self)
         st["export"] = self.archive.export_config()
         st["update"] = updater.GLOBAL_UPDATER.summary()
+        st["client_update"] = client_updater.CLIENT_UPDATER.summary()
         return st
 
     def wrapped_act(self, route, data):
-        from client import hardware_check as hw, installer_engine as eng, updater
+        from client import client_updater, hardware_check as hw, installer_engine as eng, updater
 
         if route == "export-settings":
             return self.archive.update_export_config(
@@ -688,6 +761,24 @@ def _patch_service():
             return updater.GLOBAL_UPDATER.snapshot()
         if route == "update-rollback":
             return updater.GLOBAL_UPDATER.rollback()
+        if route == "client-update-check":
+            return client_updater.CLIENT_UPDATER.check(force=bool(data.get("force", True)))
+        if route == "client-update-settings":
+            return client_updater.CLIENT_UPDATER.update_settings(
+                auto_check=data.get("auto_check") if "auto_check" in data else None,
+                auto_prompt=data.get("auto_prompt") if "auto_prompt" in data else None,
+                auto_apply=data.get("auto_apply") if "auto_apply" in data else None,
+                skipped_version=data.get("skipped_version") if "skipped_version" in data else None,
+            )
+        if route == "client-update-apply":
+            return client_updater.CLIENT_UPDATER.start_update()
+        if route == "client-update-status":
+            return client_updater.CLIENT_UPDATER.snapshot()
+        if route == "client-update-rollback":
+            return client_updater.CLIENT_UPDATER.rollback()
+        if route == "client-update-skip":
+            ver = str(data.get("version") or "").strip()
+            return client_updater.CLIENT_UPDATER.update_settings(skipped_version=ver)
         if route == "client-prefs":
             updated = set_client_prefs(
                 close_action=data.get("close_action") if "close_action" in data else None,
@@ -773,7 +864,7 @@ def _patch_server():
     orig_fetch = Handler.fetch
 
     def wrapped_fetch(self):
-        from client import hardware_check as hw, installer_engine as eng, updater
+        from client import client_updater, hardware_check as hw, installer_engine as eng, updater
 
         path = urlsplit(self.path).path
         studio = self.server.studio
@@ -788,6 +879,11 @@ def _patch_server():
         if path == "/api/update-check":
             force = "force=1" in self.path
             return self.send_data(updater.GLOBAL_UPDATER.check(force=force))
+        if path == "/api/client-update-status":
+            return self.send_data(client_updater.CLIENT_UPDATER.snapshot())
+        if path == "/api/client-update-check":
+            force = "force=1" in self.path
+            return self.send_data(client_updater.CLIENT_UPDATER.check(force=force))
         if path == "/api/client-prefs":
             return self.send_data(get_client_prefs())
         if path == "/api/cache-info":
@@ -827,6 +923,7 @@ def install_overlay():
         return
     _patch_archive()
     _patch_torch_engine()
+    _patch_engine()
     _patch_service()
     _patch_server()
     _INSTALLED = True

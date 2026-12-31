@@ -66,6 +66,7 @@ except Exception:
     pass
 
 import webview  # noqa: E402
+from client import client_updater as hachi_client_updater  # noqa: E402
 from client import desktop_overlay as overlay  # noqa: E402
 from client import tray_manager  # noqa: E402
 from client import updater as hachi_updater  # noqa: E402
@@ -184,7 +185,12 @@ def repair_relocated_settings():
     if not isinstance(cfg, dict):
         return
     changed = False
-    for key, dir_name in (("tts06", "Qwen3-TTS-0.6B-Base"), ("tts", "Qwen3-TTS-1.7B-Base"), ("asr", "SenseVoiceSmall-int8")):
+    for key, dir_name in (
+        ("tts06", "Qwen3-TTS-0.6B-Base"),
+        ("tts", "Qwen3-TTS-1.7B-Base"),
+        ("gguf06", "Qwen3-TTS-0.6B-GGUF-Q8"),
+        ("asr", "SenseVoiceSmall-int8"),
+    ):
         raw = cfg.get(key)
         local = MODELS_DIR / dir_name
         if isinstance(raw, str) and raw and not Path(raw).is_dir() and local.is_dir():
@@ -572,6 +578,7 @@ def main():
                 time.sleep(0.25)
             window.load_url(LOCAL_ORIGIN + "/")
             ctrl.tray.setup()
+            hachi_client_updater.CLIENT_UPDATER.start_background_check()
             hachi_updater.GLOBAL_UPDATER.start_background_check(is_busy_fn=ctrl.is_synthesizing)
         except Exception as exc:
             logging.error("Startup failed: %s\n%s", exc, traceback.format_exc())

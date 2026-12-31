@@ -27,8 +27,12 @@ in `HachiMic/web/`):
   installer (`client/hardware_check.py`, `client/installer_engine.py`,
   `installer/bootstrap.ps1`, `installer/setup_gui.py`) with China mirror
   fallbacks, VC++ / WebView2 / FFmpeg checks, and SenseVoice ASR setup.
-- Added upstream auto-updater (`client/updater.py`) with backup &
-  one-click rollback.
+- Added GGML / Vulkan quantized inference backend (`client/ggml_engine.py`)
+  and pure-stdlib Windows Vulkan GPU detection (`client/hardware_check.py`)
+  supporting AMD/Intel/NVIDIA Vulkan GPUs and fast GGML Q8 CPU inference.
+- Added upstream auto-updater (`client/updater.py`) and desktop client
+  self-updater (`client/client_updater.py`) with auto-prompt, optional
+  auto-apply, backup & one-click rollback.
 - Added native zero-console launcher (`installer/launcher.cs`) and Inno
   Setup 6 installer script (`installer/HachiMicSetup.iss`).
 - Added light/dark desktop themes and interactive assistant overlay
@@ -42,8 +46,11 @@ in `HachiMic/web/`):
   HachiMic/presets/LICENSE.md
 - Tabler Icons (MIT License) notice is preserved in:
   HachiMic/web/art/TABLER-LICENSE.txt
-- TTS & ASR models downloaded at runtime by the user:
-  - Qwen3-TTS (Qwen Team, Alibaba)
+- TTS & ASR models and runtimes downloaded at runtime by the user:
+  - Qwen3-TTS (Qwen Team, Alibaba, Apache-2.0)
+  - Qwen3-TTS-GGUF quantized weights (Serveurperso/Qwen3-TTS-GGUF, Apache-2.0)
+  - qwentts.cpp GGML/Vulkan inference engine (ServeurpersoCom/qwentts.cpp, MIT;
+    Windows Vulkan prebuilt binary from fr4j4/qwen-tts-cpp-server, Apache-2.0)
   - SenseVoice INT8 via sherpa-onnx (k2-fsa)
 - Desktop mascot character styling inspiration credits creator @ZipZipPipe
   (strictly non-commercial, free open-source sharing).

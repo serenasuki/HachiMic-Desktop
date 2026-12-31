@@ -1488,9 +1488,15 @@ dialog.gemini-diag-modal {
 
 .gemini-profile-list {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
   margin: 0 0 14px;
+}
+
+@media (max-width: 640px) {
+  .gemini-profile-list {
+    grid-template-columns: 1fr;
+  }
 }
 
 .gemini-profile-card {
@@ -2016,6 +2022,61 @@ html[data-theme="night"] .gemini-mascot-pill {
   height: 24px;
   border-radius: 50%;
   border: 1.5px solid rgba(173, 152, 255, 0.7);
+}
+
+/* Dual-tab Update Center & auto-prompt controls */
+.gemini-upd-tabs {
+  display: inline-flex;
+  gap: 6px;
+  padding: 4px;
+  margin-bottom: 14px;
+  border-radius: 13px;
+  background: var(--soft);
+  border: 1px solid var(--edge);
+}
+
+.gemini-upd-tab {
+  min-height: 32px !important;
+  padding: 0 14px !important;
+  border-radius: 9px !important;
+  border: 1px solid transparent !important;
+  background: transparent;
+  color: var(--slate);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.gemini-upd-tab:hover {
+  color: var(--ink);
+}
+
+.gemini-upd-tab.active {
+  background: var(--paper);
+  color: var(--deep);
+  border-color: var(--glass-border) !important;
+  box-shadow: 0 3px 10px rgba(114, 92, 224, 0.14);
+}
+
+html[data-theme="night"] .gemini-upd-tab.active {
+  color: #f3eeff;
+}
+
+.gemini-prompt-opts,
+.gemini-upd-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  align-items: center;
+}
+
+.gemini-prompt-opts {
+  margin-top: 12px;
+  padding: 10px 13px;
+  border-radius: 12px;
+  background: var(--soft);
+  border: 1px solid var(--edge);
 }
 
 /* ==========================================================================

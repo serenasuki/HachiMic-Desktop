@@ -35,6 +35,15 @@ CATALOG_FILE = HACHI_DIR / "studio" / "catalog.json"
 UV_GITHUB_URL = "https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-windows-msvc.zip"
 VC_REDIST_URL = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
 FFMPEG_DIR = TOOLS_DIR / "ffmpeg" / "bin"
+GGML_BIN_DIR = TOOLS_DIR / "qwentts-ggml"
+GGML_VULKAN_ZIP_URL = "https://github.com/fr4j4/qwen-tts-cpp-server/releases/download/v0.1.0/qwen-tts-0.1.0-windows-x64-vulkan.zip"
+GGML_VULKAN_ZIP_SHA256 = "6e42b4f8e38ffa9be5c33e2046db8ecad3a5c395a6191c928555fc63275ef0c3"
+GGML_MIRROR_PREFIXES = ("https://ghfast.top/", "https://gh-proxy.com/", "")
+GGUF_REPO = "Serveurperso/Qwen3-TTS-GGUF"
+GGUF_06_FILES = (
+    ("qwen-tokenizer-12hz-Q8_0.gguf", 291_169_504),
+    ("qwen-talker-0.6b-base-Q8_0.gguf", 992_551_616),
+)
 # PyPI is usually reachable (and mirrored in mainland China) when GitHub is slow/blocked.
 PYPI_MIRRORS = ["", "https://pypi.tuna.tsinghua.edu.cn/simple", "https://mirrors.aliyun.com/pypi/simple"]
 
@@ -104,7 +113,8 @@ class SetupRunner:
             if self.state["status"] == "running":
                 return {**self.state, "logs": list(self.state["logs"][-120:])}
             self._cancel.clear()
-            chosen_profile = profile if profile in {"cuda-06", "cuda-17", "cpu-06"} else diag["recommended_profile"]
+            valid_profiles = {"cuda-06", "cuda-17", "vulkan-06", "ggml-cpu-06", "cpu-06"}
+            chosen_profile = profile if profile in valid_profiles else diag["recommended_profile"]
             chosen_source = source if source in {"modelscope", "huggingface"} else "modelscope"
             self.state = {
                 "status": "running",
@@ -336,6 +346,13 @@ class SetupRunner:
         else:
             self._log("检测到已有隔离 Python 环境，将校验并补齐缺失依赖。", "检查 Python 环境", 20)
 
+        if spec.get("engine") == "ggml":
+            self._log("当前选择 GGML 量化方案，无需下载 2.5 GB PyTorch，仅安装轻量级桌面与音频依赖…", "安装轻量级运行依赖", 32)
+            self._pip(py_exe, ["pywebview", "pillow", "numpy", "scipy", "soundfile"], uv_env)
+            self._ensure_ffmpeg(py_exe, uv_env)
+            self._log("轻量级 Python 环境已就绪。", "依赖环境就绪", 48)
+            return
+
         # Decide PyTorch wheel index (cu128 / cu124 / cu118 / cpu) + matching torch version
         want_cuda = spec["device"] == "cuda"
         idx = diag.get("pytorch_index", "cpu") if want_cuda else "cpu"
@@ -545,14 +562,157 @@ print('Hakimi 4 voices ready.')
         )
         self._exec(["powershell.exe", "-NoProfile", "-Command", ps])
 
+    def _ensure_ggml_runtime(self, source: str):
+        """Download and SHA-256 verify portable qwentts.cpp (Vulkan + all-SIMD CPU) binaries (~13 MB)."""
+        if hw._check_ggml_runtime().get("installed"):
+            self._log(f"复用已有 GGML/Vulkan 推理引擎：{GGML_BIN_DIR}", "GGML 引擎已就绪", 60)
+            return
+        TOOLS_DIR.mkdir(parents=True, exist_ok=True)
+        zip_path = TOOLS_DIR / "qwentts-ggml-vulkan.zip"
+        prefixes = GGML_MIRROR_PREFIXES if source == "modelscope" else ("", "https://ghfast.top/", "https://gh-proxy.com/")
+        last_exc = None
+        for prefix in prefixes:
+            if self._cancel.is_set():
+                raise InstallCancelled("安装已取消。")
+            url = f"{prefix}{GGML_VULKAN_ZIP_URL}"
+            label = prefix.split("/")[2] if prefix else "GitHub 官方源"
+            self._log(f"正在从「{label}」下载 GGML/Vulkan 推理引擎（约 13 MB）…", "下载 GGML/Vulkan 引擎", 52)
+            try:
+                self._download(url, zip_path, timeout=90)
+                digest = hashlib.sha256(zip_path.read_bytes()).hexdigest().lower()
+                if digest != GGML_VULKAN_ZIP_SHA256:
+                    raise RuntimeError(f"SHA-256 校验失败（{digest[:12]}）")
+                staging = TOOLS_DIR / "qwentts-ggml-staging"
+                shutil.rmtree(staging, ignore_errors=True)
+                with zipfile.ZipFile(zip_path, "r") as zf:
+                    for info in zf.infolist():
+                        if info.is_dir():
+                            continue
+                        parts = Path(info.filename).parts
+                        rel = Path(*parts[1:]) if len(parts) > 1 else Path(parts[0])
+                        if ".." in rel.parts or rel.is_absolute():
+                            continue
+                        dest = staging / rel
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        with zf.open(info, "r") as src_f, open(dest, "wb") as dst_f:
+                            shutil.copyfileobj(src_f, dst_f, 1024 * 128)
+                shutil.rmtree(GGML_BIN_DIR, ignore_errors=True)
+                staging.replace(GGML_BIN_DIR)
+                if hw._check_ggml_runtime().get("installed"):
+                    self._log("GGML/Vulkan 推理引擎下载并校验通过！", "GGML 引擎就绪", 64)
+                    return
+                raise RuntimeError("解压后缺少 qwen-tts.exe")
+            except InstallCancelled:
+                raise
+            except Exception as exc:
+                last_exc = exc
+                self._log(f"「{label}」下载失败（{exc}），尝试下一线路…")
+            finally:
+                zip_path.unlink(missing_ok=True)
+        raise RuntimeError(f"GGML/Vulkan 引擎下载失败：{last_exc}")
+
+    def _download_resumable(self, url: str, dest: Path, label: str, base_pct: int, span_pct: int, expected_size: int):
+        """Resumable HTTP Range downloader with live MB and MB/s updates."""
+        part = dest.with_suffix(dest.suffix + ".part")
+        existing = part.stat().st_size if part.is_file() else 0
+        headers = {"User-Agent": "HachiMic-Installer/1.0"}
+        if existing > 0:
+            headers["Range"] = f"bytes={existing}-"
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            status = getattr(resp, "status", 200)
+            if status == 200 and existing > 0:
+                existing = 0
+            clen = int(resp.headers.get("Content-Length") or 0)
+            total = (existing + clen) if (status == 206 and clen > 0) else (clen or expected_size)
+            mode = "ab" if (status == 206 and existing > 0) else "wb"
+            done = existing
+            t0 = time.monotonic()
+            last_ui = t0
+            start_bytes = done
+            with open(part, mode) as f:
+                while True:
+                    if self._cancel.is_set():
+                        raise InstallCancelled("安装已取消。")
+                    chunk = resp.read(512 * 1024)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    done += len(chunk)
+                    now = time.monotonic()
+                    if now - last_ui >= 0.6:
+                        dt = max(0.1, now - t0)
+                        spd = (done - start_bytes) / dt / (1024 * 1024)
+                        ratio = min(0.99, done / max(1, total))
+                        pct = base_pct + int(ratio * span_pct)
+                        stage = f"下载 {label} · {done/1024**2:.1f} / {total/1024**2:.1f} MB · {spd:.1f} MB/s"
+                        with self._lock:
+                            if self.state["status"] == "running":
+                                self.state["stage"] = stage
+                                self.state["percent"] = max(self.state["percent"], pct)
+                        last_ui = now
+        if total and part.stat().st_size < int(total * 0.98):
+            raise RuntimeError(f"{dest.name} 下载不完整（{part.stat().st_size} / {total} 字节）")
+        os.replace(part, dest)
+
+    def _ensure_gguf_model(self, spec: dict, source: str) -> Path:
+        """Download Qwen3-TTS 0.6B Base Q8_0 GGUF talker + 12Hz tokenizer (~1.22 GB total)."""
+        model_dir = MODELS_DIR / spec["model_dir_name"]
+        if hw._check_gguf_model(spec["model_dir_name"]).get("installed"):
+            self._log(f"GGUF 量化模型 {spec['model_dir_name']} 已完整存在，跳过下载。", "复用已有 GGUF 模型", 86)
+            return model_dir
+
+        model_dir.mkdir(parents=True, exist_ok=True)
+        hosts = (
+            (("国内高速镜像（hf-mirror）", "https://hf-mirror.com"), ("HuggingFace 官方源", "https://huggingface.co"))
+            if source == "modelscope"
+            else (("HuggingFace 官方源", "https://huggingface.co"), ("国内高速镜像（hf-mirror）", "https://hf-mirror.com"))
+        )
+
+        # Two files: tokenizer (278 MB: 66%->72%), talker (947 MB: 72%->86%)
+        bands = ((66, 6, "语音编解码器 Q8"), (72, 14, "Qwen3-TTS 0.6B Q8"))
+        for (fname, approx_bytes), (bp, sp, label) in zip(GGUF_06_FILES, bands):
+            dest = model_dir / fname
+            if dest.is_file() and dest.stat().st_size > int(approx_bytes * 0.85):
+                self._log(f"已存在：{fname}，跳过重复下载。", f"{label} 已就绪", bp + sp)
+                continue
+            last_exc = None
+            for host_label, host in hosts:
+                if self._cancel.is_set():
+                    raise InstallCancelled("安装已取消。")
+                url = f"{host}/{GGUF_REPO}/resolve/main/{fname}"
+                self._log(f"正在从「{host_label}」下载 {fname}（支持断点续传）…", f"下载 {label}", bp)
+                try:
+                    self._download_resumable(url, dest, label, bp, sp, approx_bytes)
+                    last_exc = None
+                    break
+                except InstallCancelled:
+                    raise
+                except Exception as exc:
+                    last_exc = exc
+                    self._log(f"「{host_label}」下载 {fname} 失败（{exc}），自动切换备用源…")
+            if last_exc is not None:
+                raise RuntimeError(f"下载 {fname} 失败：{last_exc}")
+
+        if not hw._check_gguf_model(spec["model_dir_name"]).get("installed"):
+            raise RuntimeError("GGUF 模型文件校验不完整，请重试。")
+        self._log("GGUF Q8 量化模型下载并校验完成！", "GGUF 模型就绪", 86)
+        return model_dir
+
     def _run(self, profile: str, source: str, create_shortcut: bool, diag: dict, on_done):
         try:
-            spec = next(p for p in hw.PROFILE_SPECS if p["id"] == profile)
+            spec = hw.get_profile_spec(profile)
+            if spec is None:
+                raise RuntimeError(f"不支持的安装方案：{profile}")
             self._log(f"开始配置方案：{spec['name']}（下载源：{source}）", "准备安装", 5)
             self._ensure_vcredist()
             self._ensure_uv()
             self._ensure_venv(spec, diag, source=source)
-            model_dir = self._ensure_model(spec, source)
+            if spec.get("engine") == "ggml":
+                self._ensure_ggml_runtime(source)
+                model_dir = self._ensure_gguf_model(spec, source)
+            else:
+                model_dir = self._ensure_model(spec, source)
             self._configure_hachimic(spec, model_dir)
             if create_shortcut:
                 self._create_desktop_shortcut()

@@ -16,6 +16,7 @@ const MASCOT_STATES = {
     img: '/art/gemini/mascot-idle.png',
     lines: [
       '写好台词点生成，本喵帮你念出来并自动存好哦～',
+      '小贴士：开头偶尔变声的话，换个更长的参考音色、句首加个「嗯，」或重新生成一次就能稳住喵～',
       '四种哈基米语气都在音色库里，随时切换！',
       '自动保存目录可以随时在上方一键更换喵～',
       'Ctrl + 回车 就能直接开始配音哦～',
@@ -38,6 +39,7 @@ let activeProfile = ''
 let currentPlayerTakeId = ''
 let lastExported = { path: '', name: '' }
 let mascotMood = 'idle'
+let mascotLineIdx = 0
 let mascotResetTimer = null
 let bubbleHideTimer = null
 let lastExportAt = 0
@@ -138,7 +140,11 @@ async function enhanceSetupPage() {
   foldCliSection(helpBox)
 
   try {
-    const [diag, prefs] = await Promise.all([api('hardware-check'), api('client-prefs')])
+    const [diag, prefs, cupd] = await Promise.all([
+      api('hardware-check'),
+      api('client-prefs'),
+      api('client-update-status').catch(() => null),
+    ])
     if (!sec.isConnected) return
     const totalVram = diag.gpu ? Math.max(2, Math.round((diag.gpu.vram_total_gb || 6) * 2) / 2) : 0
     const maxTick = totalVram ? totalVram + 0.5 : 0
@@ -146,6 +152,8 @@ async function enhanceSetupPage() {
     const sliderVal = (curLimit > 0 && curLimit <= totalVram) ? curLimit : maxTick
     const fmtVram = v => (v >= maxTick || v <= 0) ? '不限制（自动）' : `${Number(v).toFixed(1)} GB / ${totalVram.toFixed(1)} GB`
     const curClose = prefs.close_action || 'ask'
+    const cUpdSet = cupd?.settings || { auto_check: true, auto_prompt: true, auto_apply: false }
+    const cCurVer = cupd?.current_version || 'v1.1.0'
 
     const vramBlock = totalVram ? `
       <div class="gemini-vram-row">
@@ -186,6 +194,16 @@ async function enhanceSetupPage() {
             <option value="exit" ${curClose === 'exit' ? 'selected' : ''}>直接退出应用</option>
           </select>
         </div>
+        <div class="gemini-close-pref-row gemini-client-upd-row">
+          <div>
+            <strong style="font-size:13.5px">客户端本体更新（当前 ${escape(cCurVer)}）</strong>
+            <div class="muted" style="font-size:12px">追踪 GitHub 仓库 serenasuki/HachiMic-Desktop 新版发布，保留全部模型与个人数据</div>
+          </div>
+          <div class="gemini-upd-checks">
+            <label class="gemini-check-label"><input type="checkbox" id="setup-cupd-prompt" ${cUpdSet.auto_prompt ? 'checked' : ''}><span>有新版自动弹窗提示</span></label>
+            <label class="gemini-check-label"><input type="checkbox" id="setup-cupd-auto" ${cUpdSet.auto_apply ? 'checked' : ''}><span>自动更新客户端</span></label>
+          </div>
+        </div>
       </div>`
 
     sec.querySelector('#setup-open-hw').onclick = () => openHardwareWizard()
@@ -211,6 +229,17 @@ async function enhanceSetupPage() {
         notify('关闭按钮偏好已保存')
       } catch (err) { notify(err.message) }
     }
+
+    const saveClientUpdPrefs = async () => {
+      const auto_prompt = sec.querySelector('#setup-cupd-prompt')?.checked
+      const auto_apply = sec.querySelector('#setup-cupd-auto')?.checked
+      try {
+        await api('client-update-settings', { auto_check: Boolean(auto_prompt || auto_apply), auto_prompt, auto_apply })
+        notify('客户端更新偏好已保存')
+      } catch (err) { notify(err.message) }
+    }
+    sec.querySelector('#setup-cupd-prompt')?.addEventListener('change', () => void saveClientUpdPrefs())
+    sec.querySelector('#setup-cupd-auto')?.addEventListener('change', () => void saveClientUpdPrefs())
 
     const cacheBtn = sec.querySelector('#setup-clear-cache')
     const fmtSize = mb => mb >= 1024 ? `${(mb / 1024).toFixed(2)} GB` : `${mb.toFixed(1)} MB`
@@ -632,51 +661,195 @@ function mountExportBar() {
         openHardwareWizard()
       }
     }
-    if (st?.update) applyUpdateBadge(st.update)
+    if (st?.update || st?.client_update) applyUpdateBadge(st.update, st.client_update)
   }).catch(() => {})
 
-  // Re-poll once after the background startup check finishes so the badge lights up automatically.
-  setTimeout(() => { void syncUpdateBadge() }, 6500)
+  // Re-poll after startup background checks finish so the badge & auto-popup trigger automatically.
+  setTimeout(() => { void syncUpdateBadge() }, 5500)
+  setTimeout(() => { void syncUpdateBadge() }, 12000)
 }
 
-function applyUpdateBadge(summary) {
-  updateState = summary
+function applyUpdateBadge(upstreamSummary, clientSummary) {
+  updateState = upstreamSummary || updateState
   const btn = document.getElementById('gemini-update-btn')
-  if (!btn || !summary) return
+  if (!btn) return
   btn.classList.remove('has-update', 'attention', 'accent')
-  if (summary.restart_required) {
+
+  const cRestart = Boolean(clientSummary?.restart_required)
+  const uRestart = Boolean(upstreamSummary?.restart_required)
+  const cAvail = Boolean(clientSummary?.update_available)
+  const uAvail = Boolean(upstreamSummary?.update_available)
+
+  if (cRestart || uRestart) {
+    const ver = cRestart ? (clientSummary.applied_version || clientSummary.latest_version || '新版') : (upstreamSummary.applied_version || '新版')
     btn.classList.add('attention')
     btn.innerHTML = `✦ 重启生效`
-    btn.title = `已更新至 ${summary.applied_version || '新版本'}，点击重启客户端`
+    btn.title = `${cRestart ? '桌面客户端' : '上游核心'}已更新至 ${ver}，点击重启客户端`
     if (!sessionStorage.getItem('gemini_restart_notified')) {
       sessionStorage.setItem('gemini_restart_notified', '1')
-      notify(`已自动更新至 ${summary.applied_version || '新版本'}，重启客户端即可生效`, {
+      notify(`已自动更新至 ${ver}，重启客户端即可生效`, {
         name: '立即重启',
         run: () => void restartDesktopClient(),
       })
-      setMascotState('done', `新版本 ${summary.applied_version || ''} 已经悄悄更新好啦，点顶部按钮就能重启生效哦～`)
+      setMascotState('done', `新版本 ${ver} 已经悄悄更新好啦，点顶部按钮就能重启生效哦～`)
     }
-  } else if (summary.update_available) {
+  } else if (cAvail) {
     btn.classList.add('accent', 'has-update')
-    const ver = summary.latest_version || '新版本'
-    btn.innerHTML = `<span class="gemini-update-dot" aria-hidden="true"></span><span>更新 ${escape(ver)}</span>`
-    btn.title = `发现上游新版本 ${ver}（当前 ${summary.current_version || ''}），点击一键无损更新`
+    const ver = clientSummary.latest_version || '新版'
+    btn.innerHTML = `<span class="gemini-update-dot" aria-hidden="true"></span><span>客户端 ${escape(ver)}</span>`
+    btn.title = `发现桌面客户端新版本 ${ver}（当前 ${clientSummary.current_version || ''}），点击查看更新`
+  } else if (uAvail) {
+    btn.classList.add('accent', 'has-update')
+    const ver = upstreamSummary.latest_version || '新版本'
+    btn.innerHTML = `<span class="gemini-update-dot" aria-hidden="true"></span><span>核心 ${escape(ver)}</span>`
+    btn.title = `发现上游核心新版本 ${ver}（当前 ${upstreamSummary.current_version || ''}），点击一键无损更新`
     if (!sessionStorage.getItem('gemini_update_notified')) {
       sessionStorage.setItem('gemini_update_notified', '1')
-      notify(`发现 HachiMic 上游新版本 ${ver}`, { name: '查看更新', run: () => openUpdateModal() })
-      setMascotState('idle', `发现上游新版本 ${ver} 啦，点顶部按钮就能一键无损更新哦～`)
+      notify(`发现 HachiMic 上游核心新版本 ${ver}`, { name: '查看更新', run: () => openUpdateModal(false, 'upstream') })
+      setMascotState('idle', `发现上游核心新版本 ${ver} 啦，点顶部按钮就能一键无损更新哦～`)
     }
   } else {
     btn.textContent = '↑ 检查更新'
-    btn.title = `当前版本 ${summary.current_version || ''} · 点击检查 Hajimi0721owo/HachiMic 更新`
+    btn.title = `客户端 ${clientSummary?.current_version || ''} · 核心 ${upstreamSummary?.current_version || ''} · 点击检查更新`
+  }
+
+  // Automatic popup prompt when a newer desktop client version is detected on GitHub
+  if (clientSummary?.should_prompt && !sessionStorage.getItem('gemini_client_prompted')) {
+    if (!document.querySelector('dialog[open]')) {
+      sessionStorage.setItem('gemini_client_prompted', '1')
+      void openClientUpdatePrompt()
+    }
   }
 }
 
 async function syncUpdateBadge() {
   try {
     const st = await api('status')
-    if (st?.update) applyUpdateBadge(st.update)
+    if (st?.update || st?.client_update) applyUpdateBadge(st.update, st.client_update)
   } catch {}
+}
+
+let clientPromptPollTimer = null
+
+async function openClientUpdatePrompt() {
+  clearInterval(clientPromptPollTimer)
+  let snap
+  try {
+    snap = await api('client-update-status')
+  } catch { return }
+  const chk = snap.check || {}
+  const needRestart = Boolean(snap.restart_required)
+  const latestVer = chk.latest_version || snap.applied_version || snap.current_version
+  if (!needRestart && !chk.update_available) return
+
+  const settings = snap.settings || { auto_check: true, auto_prompt: true, auto_apply: false }
+  const modal = dialog(
+    needRestart ? '✦ 客户端新版本已就绪' : `✦ 发现客户端新版本 ${latestVer}`,
+    `
+    <div class="gemini-diag-banner verdict-good">
+      <img src="/art/gemini/avatar.png" alt="配音助手">
+      <div>
+        <h3>${escape(needRestart ? `桌面客户端已更新至 ${snap.applied_version || latestVer}` : `发现 GitHub 新版客户端：${latestVer}`)}</h3>
+        <p>${escape(needRestart
+          ? '点击下方「立即重启生效」，将自动加载最新版客户端，所有模型、音色与配音均不受影响。'
+          : `当前版本 ${snap.current_version} → 最新版本 ${latestVer}${chk.published_at ? ' · ' + chk.published_at.slice(0, 10) : ''}`)}</p>
+        <p class="gemini-diag-meta">发布页：<a href="${escape(chk.release_url || snap.repo_url)}" target="_blank" rel="noreferrer">${escape(chk.release_url || snap.repo_url)}</a></p>
+      </div>
+    </div>
+    <div class="gemini-section-title">新版更新内容</div>
+    <pre class="gemini-release-notes">${escape(chk.release_notes || '包含体验优化与问题修复，建议更新。')}</pre>
+    <div class="gemini-prompt-opts">
+      <label class="gemini-check-label"><input type="checkbox" id="cp-auto-prompt" ${settings.auto_prompt ? 'checked' : ''}><span>检测到新版时自动弹窗提示</span></label>
+      <label class="gemini-check-label"><input type="checkbox" id="cp-auto-apply" ${settings.auto_apply ? 'checked' : ''}><span>发现新版时自动更新客户端</span></label>
+    </div>
+    <div class="gemini-setup-progress" id="cp-progress" ${snap.status === 'running' ? '' : 'hidden'}>
+      <div class="gemini-setup-head"><span id="cp-stage">${escape(snap.stage || '准备中…')}</span><span id="cp-pct">${snap.percent || 0}%</span></div>
+      <div class="gemini-progress-track"><div class="gemini-progress-fill" id="cp-fill" style="width:${snap.percent || 0}%"></div></div>
+      <div class="gemini-setup-logs" id="cp-logs">${escape((snap.logs || []).join('\n'))}</div>
+    </div>
+    <div class="actions end" style="margin-top:14px">
+      ${needRestart ? '' : `<button type="button" class="light" id="cp-skip">忽略此版本</button>`}
+      <button type="button" class="light" id="cp-later">暂不更新</button>
+      <button type="button" class="primary" id="cp-go">${needRestart ? '✦ 立即重启生效' : `✦ 立即更新到 ${escape(latestVer)}`}</button>
+    </div>`,
+    { className: 'gemini-diag-modal', onClose: () => clearInterval(clientPromptPollTimer) },
+  )
+  const $b = sel => modal.querySelector(sel)
+  const saveOpts = async () => {
+    const auto_prompt = $b('#cp-auto-prompt').checked
+    const auto_apply = $b('#cp-auto-apply').checked
+    try {
+      await api('client-update-settings', { auto_check: Boolean(auto_prompt || auto_apply), auto_prompt, auto_apply })
+      notify('客户端更新偏好已保存')
+    } catch (e) { notify(e.message) }
+  }
+  $b('#cp-auto-prompt').onchange = () => void saveOpts()
+  $b('#cp-auto-apply').onchange = () => void saveOpts()
+  $b('#cp-later').onclick = () => modal.close()
+  $b('#cp-skip')?.addEventListener('click', async () => {
+    try {
+      await api('client-update-skip', { version: latestVer })
+      notify(`已忽略 ${latestVer}，后续发布更高版本时会再次提醒`)
+    } catch {}
+    modal.close()
+    void syncUpdateBadge()
+  })
+
+  const poll = async () => {
+    try {
+      const st = await api('client-update-status')
+      if (!modal.open) return clearInterval(clientPromptPollTimer)
+      const box = $b('#cp-progress')
+      if (st.status !== 'idle') box.hidden = false
+      box.classList.toggle('done', st.status === 'done')
+      box.classList.toggle('error', st.status === 'error')
+      $b('#cp-stage').textContent = st.error ? `失败：${st.error}` : st.stage
+      $b('#cp-pct').textContent = `${st.percent || 0}%`
+      $b('#cp-fill').style.width = `${st.percent || 0}%`
+      const logEl = $b('#cp-logs')
+      logEl.textContent = (st.logs || []).join('\n')
+      logEl.scrollTop = logEl.scrollHeight
+      const goBtn = $b('#cp-go')
+      if (st.status === 'running') {
+        goBtn.disabled = true
+        goBtn.textContent = '正在无损更新客户端…'
+      } else if (st.status === 'done' && st.restart_required) {
+        clearInterval(clientPromptPollTimer)
+        goBtn.disabled = false
+        goBtn.textContent = '✦ 立即重启生效'
+        goBtn.onclick = () => void restartDesktopClient()
+        void syncUpdateBadge()
+        setMascotState('done', `客户端更新完成啦！点「立即重启」就能体验新版咯～`)
+      } else if (st.status === 'error') {
+        clearInterval(clientPromptPollTimer)
+        goBtn.disabled = false
+        goBtn.textContent = '重试更新'
+      }
+    } catch {}
+  }
+
+  const goBtn = $b('#cp-go')
+  if (needRestart) {
+    goBtn.onclick = () => void restartDesktopClient()
+  } else {
+    goBtn.onclick = async () => {
+      goBtn.disabled = true
+      $b('#cp-progress').hidden = false
+      try {
+        await api('client-update-apply', {})
+        clearInterval(clientPromptPollTimer)
+        clientPromptPollTimer = setInterval(poll, 700)
+        void poll()
+      } catch (e) {
+        goBtn.disabled = false
+        notify(e.message)
+      }
+    }
+  }
+  if (snap.status === 'running') {
+    clientPromptPollTimer = setInterval(poll, 700)
+    void poll()
+  }
 }
 
 async function restartDesktopClient() {
@@ -692,179 +865,369 @@ async function restartDesktopClient() {
 
 let updatePollTimer = null
 
-async function openUpdateModal(forceCheck = false) {
+async function openUpdateModal(forceCheck = false, activeTab = 'client') {
   clearInterval(updatePollTimer)
-  const modal = dialog('↑ 客户端自动更新中心',
-    '<div class="gemini-diag-loading"><span class="gemini-spin"></span>正在连接 GitHub（Hajimi0721owo/HachiMic）检查最新版本…</div>', {
+  const modal = dialog('↑ 自动更新中心',
+    '<div class="gemini-diag-loading"><span class="gemini-spin"></span>正在连接 GitHub 检查客户端本体与上游核心版本…</div>', {
       className: 'gemini-diag-modal',
       onClose: () => clearInterval(updatePollTimer),
     })
   const body = modal.querySelector('.modal-body')
 
-  let snap, chk
-  try {
-    snap = await api('update-status')
-    chk = (!forceCheck && snap.check && !snap.check.error) ? snap.check : await api('update-check', { force: true })
-    snap = await api('update-status')
-  } catch (err) {
-    body.innerHTML = `<p class="muted">检查更新失败：${escape(err.message)}</p>`
-    return
+  async function renderTab(tab, force = false) {
+    clearInterval(updatePollTimer)
+    activeTab = tab
+    body.innerHTML = `<div class="gemini-diag-loading"><span class="gemini-spin"></span>正在检查${tab === 'client' ? '桌面客户端本体（serenasuki/HachiMic-Desktop）' : '上游配音核心（Hajimi0721owo/HachiMic）'}最新版本…</div>`
+    if (tab === 'client') await renderClientTab(force)
+    else await renderUpstreamTab(force)
   }
-  if (!modal.open || !body.isConnected) return
 
-  const settings = snap.settings || { channel: 'release', auto_check: true, auto_apply: false }
-  const backup = snap.backup || { available: false }
-  const curVer = chk.current_version || snap.current?.tag || 'v0.3.1'
-  const curCommit = chk.current_commit || snap.current?.commit || ''
-  const latestVer = chk.latest_version || curVer
-  const hasUpdate = Boolean(chk.update_available)
-  const needRestart = Boolean(snap.restart_required)
-  const verdictClass = needRestart ? 'verdict-good' : (chk.error ? 'verdict-insufficient' : (hasUpdate ? 'verdict-good' : 'verdict-compatible'))
+  function tabsHeader(cur) {
+    return `
+      <div class="gemini-upd-tabs" role="tablist">
+        <button type="button" class="gemini-upd-tab ${cur === 'client' ? 'active' : ''}" data-tab="client" role="tab" aria-selected="${cur === 'client'}">✦ 桌面客户端本体</button>
+        <button type="button" class="gemini-upd-tab ${cur === 'upstream' ? 'active' : ''}" data-tab="upstream" role="tab" aria-selected="${cur === 'upstream'}">↑ 上游配音核心</button>
+      </div>`
+  }
 
-  const headline = needRestart
-    ? `已就绪！新版本 ${snap.applied_version || latestVer} 将在重启后生效`
-    : chk.error
-      ? '暂时无法连接到上游 GitHub 仓库'
-      : hasUpdate
-        ? `发现上游新版本：${latestVer}`
-        : `当前已是最新版本（${curVer}）`
+  function bindTabs() {
+    body.querySelectorAll('.gemini-upd-tab').forEach(btn => {
+      btn.onclick = () => { if (btn.dataset.tab !== activeTab) void renderTab(btn.dataset.tab, false) }
+    })
+  }
 
-  const sub = needRestart
-    ? '点击下方「立即重启客户端」，将自动释放端口并打开最新版本的配音工作室。'
-    : chk.error
-      ? chk.error
-      : `当前版本 ${curVer}${curCommit ? ' (' + curCommit.slice(0, 7) + ')' : ''} → 上游最新 ${latestVer}${chk.published_at ? ' · ' + chk.published_at.slice(0, 10) : ''}`
-
-  const notesText = chk.release_notes || (chk.recent_commits || []).map(c => `- [${c.sha}] ${c.message}`).join('\n') || '暂无更新说明。'
-
-  body.innerHTML = `
-    <div class="gemini-diag-banner ${verdictClass}">
-      <img src="/art/gemini/avatar.png" alt="配音助手">
-      <div>
-        <h3>${escape(headline)}</h3>
-        <p>${escape(sub)}</p>
-        <p class="gemini-diag-meta">上游仓库：<a href="${escape(chk.repo_url || 'https://github.com/Hajimi0721owo/HachiMic')}" target="_blank" rel="noreferrer">Hajimi0721owo/HachiMic</a></p>
-      </div>
-    </div>
-    <div class="gemini-safe-pill">✦ 无损升级保障：保留桌面定制主题、自定义导出目录、全部音色、历史配音与模型缓存，自动备份支持一键回滚</div>
-    <div class="gemini-section-title">${chk.channel === 'main' ? '最近提交记录（main）' : `版本更新说明 · ${escape(chk.latest_title || latestVer)}`}</div>
-    <pre class="gemini-release-notes">${escape(notesText)}</pre>
-    <div class="gemini-setup-controls">
-      <div class="gemini-setup-opts">
-        <label><span class="muted">更新通道</span>
-          <select id="gemini-update-channel" class="gemini-select">
-            <option value="release" ${settings.channel === 'release' ? 'selected' : ''}>正式版 Release（推荐）</option>
-            <option value="main" ${settings.channel === 'main' ? 'selected' : ''}>开发主线 Main（最新 PR）</option>
-          </select>
-        </label>
-        <label class="gemini-check-label"><input type="checkbox" id="gemini-upd-autocheck" ${settings.auto_check ? 'checked' : ''}><span>启动自动检查</span></label>
-        <label class="gemini-check-label"><input type="checkbox" id="gemini-upd-autoapply" ${settings.auto_apply ? 'checked' : ''}><span>静默自动更新</span></label>
-      </div>
-      <div class="gemini-setup-btns">
-        <button type="button" class="light" id="gemini-upd-recheck">重新检查</button>
-        ${backup.available ? `<button type="button" class="light" id="gemini-upd-rollback" title="恢复更新前的备份">回滚 (${escape(backup.version || '上一版')})</button>` : ''}
-        <button type="button" class="primary" id="gemini-upd-go">${needRestart ? '✦ 立即重启生效' : (hasUpdate ? `✦ 立即更新到 ${escape(latestVer)}` : '重新同步当前版本')}</button>
-      </div>
-    </div>
-    <div class="gemini-setup-progress" id="gemini-upd-progress" ${snap.status === 'idle' ? 'hidden' : ''}>
-      <div class="gemini-setup-head"><span id="gemini-upd-stage">${escape(snap.error ? '失败：' + snap.error : snap.stage)}</span><span id="gemini-upd-pct">${snap.percent || 0}%</span></div>
-      <div class="gemini-progress-track"><div class="gemini-progress-fill" id="gemini-upd-fill" style="width:${snap.percent || 0}%"></div></div>
-      <div class="gemini-setup-logs" id="gemini-upd-logs">${escape((snap.logs || []).join('\n'))}</div>
-    </div>`
-
-  const $b = sel => body.querySelector(sel)
-  const savePrefs = async (recheck = false) => {
-    const channel = $b('#gemini-update-channel').value
-    const auto_check = $b('#gemini-upd-autocheck').checked
-    const auto_apply = $b('#gemini-upd-autoapply').checked
+  async function renderClientTab(force) {
+    let snap, chk
     try {
-      await api('update-settings', { channel, auto_check, auto_apply })
-      notify('更新偏好已保存')
-      if (recheck) openUpdateModal(true)
-    } catch (e) { notify(e.message) }
-  }
-  $b('#gemini-update-channel').onchange = () => savePrefs(true)
-  $b('#gemini-upd-autocheck').onchange = () => savePrefs(false)
-  $b('#gemini-upd-autoapply').onchange = () => savePrefs(false)
-  $b('#gemini-upd-recheck').onclick = () => openUpdateModal(true)
+      snap = await api('client-update-status')
+      chk = (!force && snap.check && !snap.check.error) ? snap.check : await api('client-update-check', { force: true })
+      snap = await api('client-update-status')
+    } catch (err) {
+      body.innerHTML = `${tabsHeader('client')}<p class="muted">检查客户端更新失败：${escape(err.message)}</p>`
+      bindTabs()
+      return
+    }
+    if (!modal.open || !body.isConnected) return
 
-  const rollbackBtn = $b('#gemini-upd-rollback')
-  if (rollbackBtn) {
-    rollbackBtn.onclick = async () => {
-      rollbackBtn.disabled = true
-      rollbackBtn.textContent = '正在回滚…'
+    const settings = snap.settings || { auto_check: true, auto_prompt: true, auto_apply: false }
+    const backup = snap.backup || { available: false }
+    const curVer = snap.current_version || 'v1.1.0'
+    const latestVer = chk.latest_version || curVer
+    const hasUpdate = Boolean(chk.update_available)
+    const needRestart = Boolean(snap.restart_required)
+    const verdictClass = needRestart ? 'verdict-good' : (chk.error ? 'verdict-insufficient' : (hasUpdate ? 'verdict-good' : 'verdict-compatible'))
+
+    const headline = needRestart
+      ? `客户端已更新至 ${snap.applied_version || latestVer}，重启后生效`
+      : chk.error
+        ? '暂时无法连接到 GitHub 客户端仓库'
+        : hasUpdate
+          ? `发现桌面客户端新版本：${latestVer}`
+          : `桌面客户端已是最新版本（${curVer}）`
+
+    const sub = needRestart
+      ? '点击下方「立即重启生效」，将自动重新打开最新版配音工作室。'
+      : chk.error
+        ? chk.error
+        : `当前版本 ${curVer} → GitHub 最新 ${latestVer}${chk.published_at ? ' · ' + chk.published_at.slice(0, 10) : ''}`
+
+    const installerLink = chk.installer_url
+      ? ` · <a href="${escape(chk.installer_url)}" target="_blank" rel="noreferrer">下载完整 .exe 安装包</a>`
+      : ''
+
+    body.innerHTML = `
+      ${tabsHeader('client')}
+      <div class="gemini-diag-banner ${verdictClass}">
+        <img src="/art/gemini/avatar.png" alt="配音助手">
+        <div>
+          <h3>${escape(headline)}</h3>
+          <p>${escape(sub)}</p>
+          <p class="gemini-diag-meta">客户端仓库：<a href="${escape(chk.repo_url || snap.repo_url)}" target="_blank" rel="noreferrer">serenasuki/HachiMic-Desktop</a>${installerLink}</p>
+        </div>
+      </div>
+      <div class="gemini-safe-pill">✦ 无损热更新：仅更新客户端程序与界面，100% 保留模型权重、音色、历史配音与设置，更新前自动备份支持回滚</div>
+      <div class="gemini-section-title">版本更新说明 · ${escape(chk.latest_title || latestVer)}</div>
+      <pre class="gemini-release-notes">${escape(chk.release_notes || '暂无更新说明。')}</pre>
+      <div class="gemini-setup-controls">
+        <div class="gemini-setup-opts">
+          <label class="gemini-check-label"><input type="checkbox" id="gemini-cupd-prompt" ${settings.auto_prompt ? 'checked' : ''}><span>检测到新版时自动弹窗提示</span></label>
+          <label class="gemini-check-label"><input type="checkbox" id="gemini-cupd-autoapply" ${settings.auto_apply ? 'checked' : ''}><span>自动更新客户端本体</span></label>
+        </div>
+        <div class="gemini-setup-btns">
+          <button type="button" class="light" id="gemini-cupd-recheck">重新检查</button>
+          ${backup.available ? `<button type="button" class="light" id="gemini-cupd-rollback" title="恢复更新前的客户端备份">回滚 (${escape(backup.version || '上一版')})</button>` : ''}
+          <button type="button" class="primary" id="gemini-cupd-go">${needRestart ? '✦ 立即重启生效' : (hasUpdate ? `✦ 立即更新到 ${escape(latestVer)}` : '重新同步当前版本')}</button>
+        </div>
+      </div>
+      <div class="gemini-setup-progress" id="gemini-cupd-progress" ${snap.status === 'idle' ? 'hidden' : ''}>
+        <div class="gemini-setup-head"><span id="gemini-cupd-stage">${escape(snap.error ? '失败：' + snap.error : snap.stage)}</span><span id="gemini-cupd-pct">${snap.percent || 0}%</span></div>
+        <div class="gemini-progress-track"><div class="gemini-progress-fill" id="gemini-cupd-fill" style="width:${snap.percent || 0}%"></div></div>
+        <div class="gemini-setup-logs" id="gemini-cupd-logs">${escape((snap.logs || []).join('\n'))}</div>
+      </div>`
+
+    bindTabs()
+    const $b = sel => body.querySelector(sel)
+    const savePrefs = async () => {
+      const auto_prompt = $b('#gemini-cupd-prompt').checked
+      const auto_apply = $b('#gemini-cupd-autoapply').checked
       try {
-        await api('update-rollback', {})
-        notify('已回滚到上一版本，请立即重启生效')
-        void syncUpdateBadge()
-        openUpdateModal(false)
-      } catch (e) {
-        rollbackBtn.disabled = false
-        notify(e.message)
+        await api('client-update-settings', { auto_check: Boolean(auto_prompt || auto_apply), auto_prompt, auto_apply })
+        notify('客户端更新偏好已保存')
+      } catch (e) { notify(e.message) }
+    }
+    $b('#gemini-cupd-prompt').onchange = () => void savePrefs()
+    $b('#gemini-cupd-autoapply').onchange = () => void savePrefs()
+    $b('#gemini-cupd-recheck').onclick = () => void renderTab('client', true)
+
+    const rbBtn = $b('#gemini-cupd-rollback')
+    if (rbBtn) {
+      rbBtn.onclick = async () => {
+        rbBtn.disabled = true
+        rbBtn.textContent = '正在回滚…'
+        try {
+          await api('client-update-rollback', {})
+          notify('客户端已回滚到上一版本，请立即重启生效')
+          void syncUpdateBadge()
+          void renderTab('client', false)
+        } catch (e) {
+          rbBtn.disabled = false
+          notify(e.message)
+        }
       }
     }
-  }
 
-  const pollUpdate = async () => {
-    try {
-      const st = await api('update-status')
-      const box = $b('#gemini-upd-progress')
-      if (!box || !modal.open) return clearInterval(updatePollTimer)
-      if (st.status !== 'idle') box.hidden = false
-      box.classList.toggle('done', st.status === 'done')
-      box.classList.toggle('error', st.status === 'error')
-      $b('#gemini-upd-stage').textContent = st.error ? `失败：${st.error}` : st.stage
-      $b('#gemini-upd-pct').textContent = `${st.percent || 0}%`
-      $b('#gemini-upd-fill').style.width = `${st.percent || 0}%`
-      const logEl = $b('#gemini-upd-logs')
-      const stick = logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 8
-      logEl.textContent = (st.logs || []).join('\n')
-      if (stick) logEl.scrollTop = logEl.scrollHeight
-
-      const goBtn = $b('#gemini-upd-go')
-      const recheck = $b('#gemini-upd-recheck')
-      if (st.status === 'running') {
-        goBtn.disabled = recheck.disabled = true
-        goBtn.textContent = '正在无损更新中…'
-      } else if (st.status === 'done' && st.restart_required) {
-        clearInterval(updatePollTimer)
-        goBtn.disabled = recheck.disabled = false
-        goBtn.textContent = '✦ 立即重启应用新版本'
-        goBtn.onclick = () => void restartDesktopClient()
-        void syncUpdateBadge()
-        setMascotState('done', `更新完成啦！点「立即重启」就能体验最新版本咯～`)
-      } else if (st.status === 'error') {
-        clearInterval(updatePollTimer)
-        goBtn.disabled = recheck.disabled = false
-        goBtn.textContent = '重试更新'
-      }
-    } catch {}
-  }
-
-  const goBtn = $b('#gemini-upd-go')
-  if (needRestart) {
-    goBtn.onclick = () => void restartDesktopClient()
-  } else {
-    goBtn.onclick = async () => {
-      goBtn.disabled = true
-      $b('#gemini-upd-progress').hidden = false
+    const pollClient = async () => {
       try {
-        await api('update-apply', { channel: $b('#gemini-update-channel').value })
-        clearInterval(updatePollTimer)
-        updatePollTimer = setInterval(pollUpdate, 800)
-        void pollUpdate()
-      } catch (e) {
-        goBtn.disabled = false
-        notify(e.message)
+        const st = await api('client-update-status')
+        const box = $b('#gemini-cupd-progress')
+        if (!box || !modal.open || activeTab !== 'client') return clearInterval(updatePollTimer)
+        if (st.status !== 'idle') box.hidden = false
+        box.classList.toggle('done', st.status === 'done')
+        box.classList.toggle('error', st.status === 'error')
+        $b('#gemini-cupd-stage').textContent = st.error ? `失败：${st.error}` : st.stage
+        $b('#gemini-cupd-pct').textContent = `${st.percent || 0}%`
+        $b('#gemini-cupd-fill').style.width = `${st.percent || 0}%`
+        const logEl = $b('#gemini-cupd-logs')
+        const stick = logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 8
+        logEl.textContent = (st.logs || []).join('\n')
+        if (stick) logEl.scrollTop = logEl.scrollHeight
+
+        const goBtn = $b('#gemini-cupd-go')
+        const recheck = $b('#gemini-cupd-recheck')
+        if (st.status === 'running') {
+          goBtn.disabled = recheck.disabled = true
+          goBtn.textContent = '正在无损更新中…'
+        } else if (st.status === 'done' && st.restart_required) {
+          clearInterval(updatePollTimer)
+          goBtn.disabled = recheck.disabled = false
+          goBtn.textContent = '✦ 立即重启应用新版本'
+          goBtn.onclick = () => void restartDesktopClient()
+          void syncUpdateBadge()
+          setMascotState('done', '客户端更新完成啦！点「立即重启」就能体验最新版本咯～')
+        } else if (st.status === 'error') {
+          clearInterval(updatePollTimer)
+          goBtn.disabled = recheck.disabled = false
+          goBtn.textContent = '重试更新'
+        }
+      } catch {}
+    }
+
+    const goBtn = $b('#gemini-cupd-go')
+    if (needRestart) {
+      goBtn.onclick = () => void restartDesktopClient()
+    } else {
+      goBtn.onclick = async () => {
+        goBtn.disabled = true
+        $b('#gemini-cupd-progress').hidden = false
+        try {
+          await api('client-update-apply', {})
+          clearInterval(updatePollTimer)
+          updatePollTimer = setInterval(pollClient, 700)
+          void pollClient()
+        } catch (e) {
+          goBtn.disabled = false
+          notify(e.message)
+        }
       }
     }
+    if (snap.status === 'running') {
+      updatePollTimer = setInterval(pollClient, 700)
+      void pollClient()
+    }
+    void syncUpdateBadge()
   }
 
-  if (snap.status === 'running') {
-    updatePollTimer = setInterval(pollUpdate, 800)
-    void pollUpdate()
+  async function renderUpstreamTab(force) {
+    let snap, chk
+    try {
+      snap = await api('update-status')
+      chk = (!force && snap.check && !snap.check.error) ? snap.check : await api('update-check', { force: true })
+      snap = await api('update-status')
+    } catch (err) {
+      body.innerHTML = `${tabsHeader('upstream')}<p class="muted">检查上游核心更新失败：${escape(err.message)}</p>`
+      bindTabs()
+      return
+    }
+    if (!modal.open || !body.isConnected) return
+
+    const settings = snap.settings || { channel: 'release', auto_check: true, auto_apply: false }
+    const backup = snap.backup || { available: false }
+    const curVer = chk.current_version || snap.current?.tag || 'v0.4.0'
+    const curCommit = chk.current_commit || snap.current?.commit || ''
+    const latestVer = chk.latest_version || curVer
+    const hasUpdate = Boolean(chk.update_available)
+    const needRestart = Boolean(snap.restart_required)
+    const verdictClass = needRestart ? 'verdict-good' : (chk.error ? 'verdict-insufficient' : (hasUpdate ? 'verdict-good' : 'verdict-compatible'))
+
+    const headline = needRestart
+      ? `已就绪！上游核心 ${snap.applied_version || latestVer} 将在重启后生效`
+      : chk.error
+        ? '暂时无法连接到上游 GitHub 仓库'
+        : hasUpdate
+          ? `发现上游核心新版本：${latestVer}`
+          : `上游配音核心已是最新版本（${curVer}）`
+
+    const sub = needRestart
+      ? '点击下方「立即重启生效」，将自动释放端口并打开最新版本的配音工作室。'
+      : chk.error
+        ? chk.error
+        : `当前版本 ${curVer}${curCommit ? ' (' + curCommit.slice(0, 7) + ')' : ''} → 上游最新 ${latestVer}${chk.published_at ? ' · ' + chk.published_at.slice(0, 10) : ''}`
+
+    const notesText = chk.release_notes || (chk.recent_commits || []).map(c => `- [${c.sha}] ${c.message}`).join('\n') || '暂无更新说明。'
+
+    body.innerHTML = `
+      ${tabsHeader('upstream')}
+      <div class="gemini-diag-banner ${verdictClass}">
+        <img src="/art/gemini/avatar.png" alt="配音助手">
+        <div>
+          <h3>${escape(headline)}</h3>
+          <p>${escape(sub)}</p>
+          <p class="gemini-diag-meta">上游仓库：<a href="${escape(chk.repo_url || 'https://github.com/Hajimi0721owo/HachiMic')}" target="_blank" rel="noreferrer">Hajimi0721owo/HachiMic</a></p>
+        </div>
+      </div>
+      <div class="gemini-safe-pill">✦ 无损升级保障：保留桌面定制主题、自定义导出目录、全部音色、历史配音与模型缓存，自动备份支持一键回滚</div>
+      <div class="gemini-section-title">${chk.channel === 'main' ? '最近提交记录（main）' : `版本更新说明 · ${escape(chk.latest_title || latestVer)}`}</div>
+      <pre class="gemini-release-notes">${escape(notesText)}</pre>
+      <div class="gemini-setup-controls">
+        <div class="gemini-setup-opts">
+          <label><span class="muted">更新通道</span>
+            <select id="gemini-update-channel" class="gemini-select">
+              <option value="release" ${settings.channel === 'release' ? 'selected' : ''}>正式版 Release（推荐）</option>
+              <option value="main" ${settings.channel === 'main' ? 'selected' : ''}>开发主线 Main（最新 PR）</option>
+            </select>
+          </label>
+          <label class="gemini-check-label"><input type="checkbox" id="gemini-upd-autocheck" ${settings.auto_check ? 'checked' : ''}><span>启动自动检查</span></label>
+          <label class="gemini-check-label"><input type="checkbox" id="gemini-upd-autoapply" ${settings.auto_apply ? 'checked' : ''}><span>静默自动更新</span></label>
+        </div>
+        <div class="gemini-setup-btns">
+          <button type="button" class="light" id="gemini-upd-recheck">重新检查</button>
+          ${backup.available ? `<button type="button" class="light" id="gemini-upd-rollback" title="恢复更新前的备份">回滚 (${escape(backup.version || '上一版')})</button>` : ''}
+          <button type="button" class="primary" id="gemini-upd-go">${needRestart ? '✦ 立即重启生效' : (hasUpdate ? `✦ 立即更新到 ${escape(latestVer)}` : '重新同步当前版本')}</button>
+        </div>
+      </div>
+      <div class="gemini-setup-progress" id="gemini-upd-progress" ${snap.status === 'idle' ? 'hidden' : ''}>
+        <div class="gemini-setup-head"><span id="gemini-upd-stage">${escape(snap.error ? '失败：' + snap.error : snap.stage)}</span><span id="gemini-upd-pct">${snap.percent || 0}%</span></div>
+        <div class="gemini-progress-track"><div class="gemini-progress-fill" id="gemini-upd-fill" style="width:${snap.percent || 0}%"></div></div>
+        <div class="gemini-setup-logs" id="gemini-upd-logs">${escape((snap.logs || []).join('\n'))}</div>
+      </div>`
+
+    bindTabs()
+    const $b = sel => body.querySelector(sel)
+    const savePrefs = async (recheck = false) => {
+      const channel = $b('#gemini-update-channel').value
+      const auto_check = $b('#gemini-upd-autocheck').checked
+      const auto_apply = $b('#gemini-upd-autoapply').checked
+      try {
+        await api('update-settings', { channel, auto_check, auto_apply })
+        notify('上游更新偏好已保存')
+        if (recheck) void renderTab('upstream', true)
+      } catch (e) { notify(e.message) }
+    }
+    $b('#gemini-update-channel').onchange = () => void savePrefs(true)
+    $b('#gemini-upd-autocheck').onchange = () => void savePrefs(false)
+    $b('#gemini-upd-autoapply').onchange = () => void savePrefs(false)
+    $b('#gemini-upd-recheck').onclick = () => void renderTab('upstream', true)
+
+    const rollbackBtn = $b('#gemini-upd-rollback')
+    if (rollbackBtn) {
+      rollbackBtn.onclick = async () => {
+        rollbackBtn.disabled = true
+        rollbackBtn.textContent = '正在回滚…'
+        try {
+          await api('update-rollback', {})
+          notify('已回滚到上一版本，请立即重启生效')
+          void syncUpdateBadge()
+          void renderTab('upstream', false)
+        } catch (e) {
+          rollbackBtn.disabled = false
+          notify(e.message)
+        }
+      }
+    }
+
+    const pollUpdate = async () => {
+      try {
+        const st = await api('update-status')
+        const box = $b('#gemini-upd-progress')
+        if (!box || !modal.open || activeTab !== 'upstream') return clearInterval(updatePollTimer)
+        if (st.status !== 'idle') box.hidden = false
+        box.classList.toggle('done', st.status === 'done')
+        box.classList.toggle('error', st.status === 'error')
+        $b('#gemini-upd-stage').textContent = st.error ? `失败：${st.error}` : st.stage
+        $b('#gemini-upd-pct').textContent = `${st.percent || 0}%`
+        $b('#gemini-upd-fill').style.width = `${st.percent || 0}%`
+        const logEl = $b('#gemini-upd-logs')
+        const stick = logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 8
+        logEl.textContent = (st.logs || []).join('\n')
+        if (stick) logEl.scrollTop = logEl.scrollHeight
+
+        const goBtn = $b('#gemini-upd-go')
+        const recheck = $b('#gemini-upd-recheck')
+        if (st.status === 'running') {
+          goBtn.disabled = recheck.disabled = true
+          goBtn.textContent = '正在无损更新中…'
+        } else if (st.status === 'done' && st.restart_required) {
+          clearInterval(updatePollTimer)
+          goBtn.disabled = recheck.disabled = false
+          goBtn.textContent = '✦ 立即重启应用新版本'
+          goBtn.onclick = () => void restartDesktopClient()
+          void syncUpdateBadge()
+          setMascotState('done', '上游核心更新完成啦！点「立即重启」就能体验最新版本咯～')
+        } else if (st.status === 'error') {
+          clearInterval(updatePollTimer)
+          goBtn.disabled = recheck.disabled = false
+          goBtn.textContent = '重试更新'
+        }
+      } catch {}
+    }
+
+    const goBtn = $b('#gemini-upd-go')
+    if (needRestart) {
+      goBtn.onclick = () => void restartDesktopClient()
+    } else {
+      goBtn.onclick = async () => {
+        goBtn.disabled = true
+        $b('#gemini-upd-progress').hidden = false
+        try {
+          await api('update-apply', { channel: $b('#gemini-update-channel').value })
+          clearInterval(updatePollTimer)
+          updatePollTimer = setInterval(pollUpdate, 800)
+          void pollUpdate()
+        } catch (e) {
+          goBtn.disabled = false
+          notify(e.message)
+        }
+      }
+    }
+
+    if (snap.status === 'running') {
+      updatePollTimer = setInterval(pollUpdate, 800)
+      void pollUpdate()
+    }
+    void syncUpdateBadge()
   }
-  void syncUpdateBadge()
+
+  await renderTab(activeTab, forceCheck)
 }
 
 let setupPollTimer = null
@@ -902,7 +1265,7 @@ async function openHardwareWizard() {
 
   const profilesHtml = (diag.profiles || []).map(p => {
     const tagClass = p.recommended ? 'rec' : (p.status === 'ready' ? '' : 'warn')
-    const modelName = (p.hf_repo || '').split('/').pop() || p.model_label || ''
+    const modelName = p.model_id || (p.hf_repo || '').split('/').pop() || p.model_label || ''
     return `
       <button type="button" class="gemini-profile-card ${p.id === selectedProfile ? 'selected' : ''}" data-profile="${escape(p.id)}">
         <div class="gemini-profile-row">
@@ -932,13 +1295,20 @@ async function openHardwareWizard() {
       <div class="gemini-vram-scale"><span>2.0 GB</span><span>0.6B 约需 2.5~3.5 GB · 1.7B 约需 5 GB · 超限自动切 CPU</span><span>不限制</span></div>
     </div>` : ''
 
+  const vkDev = diag.vulkan?.primary
+  const engineMeta = [
+    diag.gpu ? `PyTorch：${diag.pytorch_index}${diag.torch_version ? ' (' + diag.torch_version + ')' : ''}` : '',
+    vkDev ? `Vulkan：${vkDev.name}` : '',
+    good ? '✦ 硬件状态良好' : '',
+  ].filter(Boolean).join(' · ')
+
   body.innerHTML = `
     <div class="gemini-diag-banner verdict-${escape(diag.verdict)}">
       <img src="/art/gemini/avatar.png" alt="配音助手">
       <div>
         <h3>${escape(diag.headline)}</h3>
         <p>${escape(diag.eta_hint)}</p>
-        <p class="gemini-diag-meta">PyTorch 方案：${escape(diag.pytorch_index)}${diag.torch_version ? ' · torch ' + escape(diag.torch_version) : ''}${good ? ' · ✦ 硬件状态良好' : ''}</p>
+        <p class="gemini-diag-meta">${escape(engineMeta || 'GGML Q8 量化引擎就绪')}</p>
       </div>
     </div>
     ${warnHtml}
@@ -962,7 +1332,7 @@ async function openHardwareWizard() {
       <div class="gemini-setup-opts">
         <label><span class="muted">下载通道</span>
           <select id="gemini-setup-source" class="gemini-select">
-            <option value="modelscope" ${selectedSource === 'modelscope' ? 'selected' : ''}>国内高速通道（ModelScope · 推荐）</option>
+            <option value="modelscope" ${selectedSource === 'modelscope' ? 'selected' : ''}>国内高速通道（ModelScope / hf-mirror · 推荐）</option>
             <option value="huggingface" ${selectedSource === 'huggingface' ? 'selected' : ''}>海外官方通道（HuggingFace）</option>
           </select>
         </label>
@@ -1128,7 +1498,12 @@ function setMascotState(mood, customText = '') {
     img.dataset.src = spec.img
   }
   document.getElementById('gemini-mascot')?.setAttribute('data-mood', mood)
-  showBubble(customText || spec.lines[Math.floor(Math.random() * spec.lines.length)])
+  let line = customText
+  if (!line) {
+    mascotLineIdx = (mascotLineIdx + 1) % spec.lines.length
+    line = spec.lines[mascotLineIdx]
+  }
+  showBubble(line)
   if (mood === 'done') mascotResetTimer = setTimeout(() => { mascotMood = 'idle'; document.getElementById('gemini-mascot')?.setAttribute('data-mood', 'idle'); const i = document.getElementById('gemini-mascot-img'); if (i) { i.src = MASCOT_STATES.idle.img; i.dataset.src = i.src } }, 9000)
 }
 
@@ -1179,11 +1554,14 @@ function mountMascot() {
     if (isRunning) {
       if (!engineLoaded) {
         const isCpu = activeProfile === 'cpu-06'
+        const isGgml = activeProfile === 'vulkan-06' || activeProfile === 'ggml-cpu-06'
         const coldHint = isCpu
           ? '首次唤醒配音引擎需要多等 30~50 秒加载模型，正在努力准备中，之后就会快很多啦～'
-          : '首次唤醒配音引擎需要多等 10~20 秒加载模型，稍等一下，之后每次生成都会很快哦～'
+          : isGgml
+            ? '正在通过 GGML 量化引擎预热并缓存音色特征，稍等几秒就会出声哦～'
+            : '首次唤醒配音引擎需要多等 10~20 秒加载模型，稍等一下，之后每次生成都会很快哦～'
         setMascotState('busy', coldHint)
-        notify('首次生成正在加载本地模型，请耐心等待片刻，之后就会快很多～')
+        notify(isGgml ? '正在通过 GGML 量化引擎生成配音，首次需短暂缓存音色特征…' : '首次生成正在加载本地模型，请耐心等待片刻，之后就会快很多～')
       } else {
         setMascotState('busy')
       }
