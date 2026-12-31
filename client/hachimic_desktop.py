@@ -350,6 +350,11 @@ class DesktopController:
         except Exception:
             pass
         self._release_token(srv.token)
+        try:
+            from client import ggml_engine
+            ggml_engine.shutdown_all_ggml_servers()
+        except Exception:
+            pass
         logging.info("HachiMic server on %s stopped, control lock released.", PORT)
 
     @staticmethod

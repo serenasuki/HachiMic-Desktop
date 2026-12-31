@@ -36,8 +36,8 @@ UV_GITHUB_URL = "https://github.com/astral-sh/uv/releases/latest/download/uv-x86
 VC_REDIST_URL = "https://aka.ms/vs/17/release/vc_redist.x64.exe"
 FFMPEG_DIR = TOOLS_DIR / "ffmpeg" / "bin"
 GGML_BIN_DIR = TOOLS_DIR / "qwentts-ggml"
-GGML_VULKAN_ZIP_URL = "https://github.com/fr4j4/qwen-tts-cpp-server/releases/download/v0.1.0/qwen-tts-0.1.0-windows-x64-vulkan.zip"
-GGML_VULKAN_ZIP_SHA256 = "6e42b4f8e38ffa9be5c33e2046db8ecad3a5c395a6191c928555fc63275ef0c3"
+GGML_VULKAN_ZIP_URL = "https://github.com/serenasuki/HachiMic-Desktop/releases/download/v1.2.0/qwentts-f7e9ad5-windows-x64-vulkan.zip"
+GGML_VULKAN_ZIP_SHA256 = "2ed6cc914b7d6ac90651de6af762a0781d1d6124ea3c90c46729a6696d594372"
 GGML_MIRROR_PREFIXES = ("https://ghfast.top/", "https://gh-proxy.com/", "")
 GGUF_REPO = "Serveurperso/Qwen3-TTS-GGUF"
 GGUF_06_FILES = (
@@ -563,10 +563,13 @@ print('Hakimi 4 voices ready.')
         self._exec(["powershell.exe", "-NoProfile", "-Command", ps])
 
     def _ensure_ggml_runtime(self, source: str):
-        """Download and SHA-256 verify portable qwentts.cpp (Vulkan + all-SIMD CPU) binaries (~13 MB)."""
-        if hw._check_ggml_runtime().get("installed"):
-            self._log(f"复用已有 GGML/Vulkan 推理引擎：{GGML_BIN_DIR}", "GGML 引擎已就绪", 60)
+        """Download and SHA-256 verify portable qwentts.cpp f7e9ad5 (Vulkan + all-SIMD CPU) binaries (~16 MB)."""
+        rt = hw._check_ggml_runtime()
+        if rt.get("installed") and rt.get("fast_runtime"):
+            self._log(f"复用已有新版 GGML/Vulkan 高速推理引擎：{GGML_BIN_DIR}", "GGML 高速引擎已就绪", 60)
             return
+        if rt.get("installed") and not rt.get("fast_runtime"):
+            self._log("检测到旧版 GGML/Vulkan 推理引擎，正在自动升级至高速常驻版…", "升级 GGML/Vulkan 引擎", 50)
         TOOLS_DIR.mkdir(parents=True, exist_ok=True)
         zip_path = TOOLS_DIR / "qwentts-ggml-vulkan.zip"
         prefixes = GGML_MIRROR_PREFIXES if source == "modelscope" else ("", "https://ghfast.top/", "https://gh-proxy.com/")
@@ -576,7 +579,7 @@ print('Hakimi 4 voices ready.')
                 raise InstallCancelled("安装已取消。")
             url = f"{prefix}{GGML_VULKAN_ZIP_URL}"
             label = prefix.split("/")[2] if prefix else "GitHub 官方源"
-            self._log(f"正在从「{label}」下载 GGML/Vulkan 推理引擎（约 13 MB）…", "下载 GGML/Vulkan 引擎", 52)
+            self._log(f"正在从「{label}」下载新版 GGML/Vulkan 高速引擎（约 16 MB）…", "下载 GGML/Vulkan 引擎", 52)
             try:
                 self._download(url, zip_path, timeout=90)
                 digest = hashlib.sha256(zip_path.read_bytes()).hexdigest().lower()
@@ -596,12 +599,17 @@ print('Hakimi 4 voices ready.')
                         dest.parent.mkdir(parents=True, exist_ok=True)
                         with zf.open(info, "r") as src_f, open(dest, "wb") as dst_f:
                             shutil.copyfileobj(src_f, dst_f, 1024 * 128)
+                try:
+                    from . import ggml_engine
+                    ggml_engine.shutdown_all_ggml_servers()
+                except Exception:
+                    pass
                 shutil.rmtree(GGML_BIN_DIR, ignore_errors=True)
                 staging.replace(GGML_BIN_DIR)
-                if hw._check_ggml_runtime().get("installed"):
-                    self._log("GGML/Vulkan 推理引擎下载并校验通过！", "GGML 引擎就绪", 64)
+                if hw._check_ggml_runtime().get("fast_runtime"):
+                    self._log("新版 GGML/Vulkan 高速推理引擎下载并校验通过！", "GGML 引擎就绪", 64)
                     return
-                raise RuntimeError("解压后缺少 qwen-tts.exe")
+                raise RuntimeError("解压后缺少新版引擎文件")
             except InstallCancelled:
                 raise
             except Exception as exc:

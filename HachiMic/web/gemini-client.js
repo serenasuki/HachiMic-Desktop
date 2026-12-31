@@ -16,7 +16,6 @@ const MASCOT_STATES = {
     img: '/art/gemini/mascot-idle.png',
     lines: [
       '写好台词点生成，本喵帮你念出来并自动存好哦～',
-      '小贴士：开头偶尔变声的话，换个更长的参考音色、句首加个「嗯，」或重新生成一次就能稳住喵～',
       '四种哈基米语气都在音色库里，随时切换！',
       '自动保存目录可以随时在上方一键更换喵～',
       'Ctrl + 回车 就能直接开始配音哦～',
@@ -138,6 +137,16 @@ async function enhanceSetupPage() {
   helpBox.prepend(sec)
   enhanceSenseVoiceRow(helpBox)
   foldCliSection(helpBox)
+
+  // Fix upstream guide.js hardcoded "PyTorch · CPU" label when running GGML Vulkan / GGML CPU.
+  if (activeProfile === 'vulkan-06' || activeProfile === 'ggml-cpu-06') {
+    const label = activeProfile === 'vulkan-06' ? 'GGML · Vulkan 显卡加速' : 'GGML · Q8 高速 CPU'
+    helpBox.querySelectorAll('p').forEach(p => {
+      if (p.textContent.includes('PyTorch · CPU')) {
+        p.textContent = p.textContent.replaceAll('PyTorch · CPU', label)
+      }
+    })
+  }
 
   try {
     const [diag, prefs, cupd] = await Promise.all([
@@ -882,6 +891,15 @@ async function openUpdateModal(forceCheck = false, activeTab = 'client') {
     else await renderUpstreamTab(force)
   }
 
+  function formatReleaseNotes(text) {
+    const safe = escape(String(text || '暂无更新说明。'))
+    return safe
+      .replace(/^#{1,3}\s+(.+)$/gm, '<strong class="gemini-rn-h">$1</strong>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/^\s*[-*]\s+/gm, '• ')
+  }
+
   function tabsHeader(cur) {
     return `
       <div class="gemini-upd-tabs" role="tablist">
@@ -911,7 +929,7 @@ async function openUpdateModal(forceCheck = false, activeTab = 'client') {
 
     const settings = snap.settings || { auto_check: true, auto_prompt: true, auto_apply: false }
     const backup = snap.backup || { available: false }
-    const curVer = snap.current_version || 'v1.1.0'
+    const curVer = snap.current_version || 'v1.2.0'
     const latestVer = chk.latest_version || curVer
     const hasUpdate = Boolean(chk.update_available)
     const needRestart = Boolean(snap.restart_required)
@@ -947,7 +965,7 @@ async function openUpdateModal(forceCheck = false, activeTab = 'client') {
       </div>
       <div class="gemini-safe-pill">✦ 无损热更新：仅更新客户端程序与界面，100% 保留模型权重、音色、历史配音与设置，更新前自动备份支持回滚</div>
       <div class="gemini-section-title">版本更新说明 · ${escape(chk.latest_title || latestVer)}</div>
-      <pre class="gemini-release-notes">${escape(chk.release_notes || '暂无更新说明。')}</pre>
+      <div class="gemini-release-notes">${formatReleaseNotes(chk.release_notes)}</div>
       <div class="gemini-setup-controls">
         <div class="gemini-setup-opts">
           <label class="gemini-check-label"><input type="checkbox" id="gemini-cupd-prompt" ${settings.auto_prompt ? 'checked' : ''}><span>检测到新版时自动弹窗提示</span></label>
@@ -1107,7 +1125,7 @@ async function openUpdateModal(forceCheck = false, activeTab = 'client') {
       </div>
       <div class="gemini-safe-pill">✦ 无损升级保障：保留桌面定制主题、自定义导出目录、全部音色、历史配音与模型缓存，自动备份支持一键回滚</div>
       <div class="gemini-section-title">${chk.channel === 'main' ? '最近提交记录（main）' : `版本更新说明 · ${escape(chk.latest_title || latestVer)}`}</div>
-      <pre class="gemini-release-notes">${escape(notesText)}</pre>
+      <div class="gemini-release-notes">${formatReleaseNotes(notesText)}</div>
       <div class="gemini-setup-controls">
         <div class="gemini-setup-opts">
           <label><span class="muted">更新通道</span>

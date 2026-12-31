@@ -1843,6 +1843,31 @@ html[data-theme="night"] .gemini-profile-tag.warn {
   word-break: break-all;
 }
 
+/* Ensure pages always have smooth scroll clearance past the bottom-right mascot */
+main:not(:has(.chat.thread)) {
+  padding-bottom: 120px;
+}
+
+.gemini-release-notes {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.gemini-release-notes .gemini-rn-h {
+  display: inline-block;
+  margin-top: 6px;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.gemini-release-notes code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--soft);
+  border: 1px solid var(--edge);
+  font-size: 11.5px;
+}
+
 /* ==========================================================================
    Floating Collapsible Mascot Widget
    ========================================================================== */

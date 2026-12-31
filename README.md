@@ -47,7 +47,7 @@
 | :--- | :--- | :--- | :--- |
 | **旗舰高音质版（CUDA 1.7B）** | `Qwen3-TTS-12Hz-1.7B-Base` | NVIDIA 独显 ≥ 8 GB 显存 | 音色还原度与情感表现最好，推荐 8G+ N 卡选择 |
 | **均衡推荐版（CUDA 0.6B）** | `Qwen3-TTS-12Hz-0.6B-Base` | NVIDIA 独显 ≥ 6 GB 显存 | N 卡通用稳健方案，支持 CUDA Graph 与流式预览 |
-| **A卡 / 核显加速版（Vulkan 0.6B Q8）** | `Qwen3-TTS-12Hz-0.6B-Base (GGUF Q8_0)` | AMD 独显/核显、Intel 核显/锐炫或任意 Vulkan 显卡 | 免装 PyTorch、仅 1.3 GB，短句约 1～4 秒出声，A 卡与老 N 卡强烈推荐 |
+| **A卡 / 核显加速版（Vulkan 0.6B Q8）** | `Qwen3-TTS-12Hz-0.6B-Base (GGUF Q8_0)` | AMD 独显/核显、Intel 核显/锐炫或任意 Vulkan 显卡 | 免装 PyTorch、仅 1.3 GB，内置新版常驻热加载引擎（空闲 5 分钟自动释放显存），短句约 1～2 秒出声，A 卡、核显与老 N 卡强烈推荐 |
 | **轻薄本极速版（GGML CPU 0.6B Q8）** | `Qwen3-TTS-12Hz-0.6B-Base (GGUF Q8_0)` | 任意 x64 CPU + ≥ 6 GB 内存 | 免装 PyTorch、仅 1.3 GB，比传统 PyTorch CPU 快约 5 倍，无独显轻薄本首选 |
 
 > 💡 **小提示**：首次点击「生成配音」时需要先把模型加载到显存/内存（显卡约 10～20 秒，纯 CPU 约 30～50 秒），加载完成后后续生成会快很多。

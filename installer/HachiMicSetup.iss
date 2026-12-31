@@ -4,9 +4,9 @@
 ; so both standard Windows uninstall AND simply deleting the folder leave zero junk behind.
 
 #define MyAppName "HachiMic 配音工作室"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.2.0"
 #define MyAppPublisher "HachiMic 桌面客户端"
-#define MyAppURL "https://github.com/Hajimi0721owo/HachiMic"
+#define MyAppURL "https://github.com/serenasuki/HachiMic-Desktop"
 #define MyAppExeName "HachiMic配音工作室.exe"
 
 [Setup]

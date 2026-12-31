@@ -34,7 +34,7 @@ CLIENT_REPO_URL = f"https://github.com/{CLIENT_OWNER}/{CLIENT_REPO}"
 CLIENT_API_BASE = f"https://api.github.com/repos/{CLIENT_OWNER}/{CLIENT_REPO}"
 
 # Current shipped version of this desktop client build.
-CLIENT_VERSION = "v1.1.0"
+CLIENT_VERSION = "v1.2.0"
 
 # Only these paths inside BASE_DIR belong to the desktop client wrapper and are updated
 # in-place. User data, models, venvs, tools, and upstream HachiMic/studio are never touched.

@@ -105,7 +105,7 @@ def build_diagnostic_report(studio=None) -> str:
         f"磁盘剩余: {diag.get('disk_free_gb', '?')} GB",
         f"推荐方案 / 当前方案: {diag.get('recommended_profile')} / {diag.get('current_profile') or '未配置'} (PyTorch index: {diag.get('pytorch_index')})",
         f"Python 环境: torch={env.get('torch') or '未安装'}, cuda_ready={env.get('cuda_ready')}, qwen_tts={env.get('qwen_tts')}, pywebview={env.get('pywebview')}",
-        f"GGML/Vulkan 引擎: {'已就绪' if ggml_rt.get('installed') else '未安装'} (vulkan_dll={bool(ggml_rt.get('vulkan_dll'))})",
+        f"GGML/Vulkan 引擎: {'常驻高速版已就绪' if ggml_rt.get('fast_runtime') else ('旧版已安装（建议升级）' if ggml_rt.get('installed') else '未安装')} (vulkan_dll={bool(ggml_rt.get('vulkan_dll'))})",
         f"运行库: WebView2={diag.get('webview2', {}).get('version') or '缺失'} | VC++={diag.get('vcredist', {}).get('version') or '缺失'} | FFmpeg={'已就绪' if diag.get('ffmpeg', {}).get('installed') else '缺失'}",
         f"模型状态: 0.6B={'就绪' if diag.get('models', {}).get('tts06', {}).get('installed') else '未下载'} | 1.7B={'就绪' if diag.get('models', {}).get('tts', {}).get('installed') else '未下载'} | 0.6B-Q8-GGUF={'就绪' if diag.get('models', {}).get('gguf06', {}).get('installed') else '未下载'}",
     ]
@@ -552,7 +552,7 @@ def _patch_archive():
 
 
 def _patch_torch_engine():
-    """Apply the user-configured VRAM ceiling (vram_limit_gb) with safe CPU fallback on OOM."""
+    """Apply Turing/Pascal FP32 safety guard + user-configured VRAM ceiling with safe CPU fallback."""
     try:
         from studio import torch_engine
     except Exception:
@@ -560,6 +560,32 @@ def _patch_torch_engine():
     TorchSpeech = getattr(torch_engine, "TorchSpeech", None)
     if TorchSpeech is None or getattr(TorchSpeech, "_gemini_vram_guard", False):
         return
+
+    # Upstream v0.4.0 picks float16 on pre-Ampere GPUs (RTX 20xx / GTX 16xx / 10xx), where
+    # Qwen3-TTS activation outliers overflow FP16 -> NaN logits -> TensorCompare.cu crash.
+    # Prefer emulated bfloat16 when supported (~2.6 GB peak VRAM, same exponent range as FP32),
+    # otherwise fall back to float32. Ampere+ GPUs (RTX 30xx+) keep native bfloat16 untouched.
+    orig_runtime = getattr(torch_engine, "runtime", None)
+    if callable(orig_runtime) and not getattr(orig_runtime, "_gemini_fp32_guard", False):
+        def safe_runtime(device):
+            torch_mod, model_class, dtype = orig_runtime(device)
+            if device == "cuda" and dtype == torch_mod.float16:
+                if torch_mod.cuda.is_bf16_supported(including_emulation=True):
+                    logging.info(
+                        "GPU lacks native BF16; promoting PyTorch CUDA dtype from float16 to "
+                        "emulated bfloat16 to prevent Qwen3-TTS FP16 NaN overflow while saving VRAM."
+                    )
+                    dtype = torch_mod.bfloat16
+                else:
+                    logging.info(
+                        "GPU lacks BF16 support; promoting PyTorch CUDA dtype from float16 to "
+                        "float32 to prevent Qwen3-TTS FP16 NaN overflow."
+                    )
+                    dtype = torch_mod.float32
+            return torch_mod, model_class, dtype
+
+        safe_runtime._gemini_fp32_guard = True
+        torch_engine.runtime = safe_runtime
 
     orig_init = TorchSpeech.__init__
 
@@ -688,6 +714,8 @@ def _patch_service():
     def wrapped_status(self):
         from client import client_updater, updater
         st = orig_status(self)
+        if st.get("profile") is None:
+            st["profile"] = ""
         st["export"] = self.archive.export_config()
         st["update"] = updater.GLOBAL_UPDATER.summary()
         st["client_update"] = client_updater.CLIENT_UPDATER.summary()
@@ -695,6 +723,40 @@ def _patch_service():
 
     def wrapped_act(self, route, data):
         from client import client_updater, hardware_check as hw, installer_engine as eng, updater
+
+        if route == "plan":
+            if WINDOWS and (self.profile in GGML_PROFILES or self.profile not in CATALOG["profiles"]):
+                plan = models.plan(profile="cpu-06", with_asr=bool(self.recognition.folder))
+                gguf_state = hw._check_gguf_model("Qwen3-TTS-0.6B-GGUF-Q8")
+                ggml_rt = hw._check_ggml_runtime()
+                gguf_ready = bool(gguf_state.get("installed") and ggml_rt.get("installed"))
+                total_b = 1_283_721_120
+                gguf_comp = {
+                    "id": "gguf06",
+                    "label": "Qwen3-TTS 0.6B Q8 · GGUF 量化模型",
+                    "optional": False,
+                    "selected": True,
+                    "ready": gguf_ready,
+                    "verified": gguf_ready,
+                    "source": "managed" if gguf_ready else "missing",
+                    "total_bytes": total_b,
+                    "download_bytes": 0 if gguf_ready else total_b,
+                    "copy_bytes": 0,
+                    "extra_disk_bytes": 0 if gguf_ready else total_b,
+                    "replaced_bytes": 0,
+                    "repo": "Serveurperso/Qwen3-TTS-GGUF",
+                    "revision": "main",
+                }
+                comps = list(plan.get("components") or [])
+                if comps:
+                    comps[0] = gguf_comp
+                else:
+                    comps = [gguf_comp]
+                plan["components"] = comps
+                plan["profile"] = self.profile or ""
+                plan["runtime"] = bool(ggml_rt.get("installed"))
+                return plan
+            return orig_act(self, route, data)
 
         if route == "export-settings":
             return self.archive.update_export_config(
@@ -734,10 +796,16 @@ def _patch_service():
             create_shortcut = data.get("create_shortcut", True) is not False
 
             def on_done(spec, model_dir):
+                old_eng = self.renders.engine
+                self.renders.engine = None
+                if old_eng is not None:
+                    try:
+                        old_eng.forget()
+                    except Exception:
+                        pass
                 self.profile = spec["id"]
                 self.renders.device = spec["device"]
                 self.renders.folder = model_dir
-                self.renders.engine = None
                 self.library = Library(models.preset(config()))
                 self.renders.library = self.library
 

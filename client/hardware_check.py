@@ -366,11 +366,16 @@ def _detect_vulkan() -> dict:
 
 def _check_ggml_runtime() -> dict:
     tts_exe = GGML_BIN_DIR / "qwen-tts.exe"
+    server_exe = GGML_BIN_DIR / "tts-server.exe"
+    codec_exe = GGML_BIN_DIR / "qwen-codec.exe"
+    build_info = GGML_BIN_DIR / "BUILD_INFO.txt"
     vk_dll = GGML_BIN_DIR / "ggml-vulkan.dll"
     core_dll = GGML_BIN_DIR / "ggml.dll"
     installed = tts_exe.is_file() and core_dll.is_file()
+    fast_runtime = installed and server_exe.is_file() and codec_exe.is_file() and build_info.is_file()
     return {
         "installed": installed,
+        "fast_runtime": fast_runtime,
         "vulkan_dll": vk_dll.is_file(),
         "path": str(tts_exe),
     }
@@ -658,12 +663,15 @@ def run_diagnostics(check_network: bool = False) -> dict:
         headline = f"推荐轻薄本极速版（GGML CPU 0.6B Q8）· 检测到 {gpu_desc}"
         eta_hint = "采用 C++ GGML Q8 量化引擎，免装 PyTorch、仅 1.3 GB，比传统 PyTorch CPU 快约 5 倍！"
 
+    if ggml_rt["installed"] and not ggml_rt["fast_runtime"]:
+        warnings.append("检测到旧版 GGML/Vulkan 推理引擎，建议点击「一键配置」升级至常驻高速版（约 16 MB，Vulkan 提速显著并改善短句电音）。")
+
     # Evaluate each profile individually
     profiles = []
     for spec in PROFILE_SPECS:
         p = dict(spec)
         if spec["engine"] == "ggml":
-            p["installed"] = models_state["gguf06"]["installed"] and ggml_rt["installed"]
+            p["installed"] = models_state["gguf06"]["installed"] and ggml_rt["fast_runtime"]
         else:
             p["installed"] = models_state[spec["model_key"]]["installed"] and env_info["installed"]
         p["recommended"] = spec["id"] == recommended_profile
@@ -763,9 +771,11 @@ def run_diagnostics(check_network: bool = False) -> dict:
             "level": "ok" if (env_info["installed"] or ggml_rt["installed"]) else "warn",
             "detail": (
                 ("CUDA 已就绪" if env_info["cuda_ready"] else "CPU 模式就绪")
-                + (" · GGML 便携引擎就绪" if ggml_rt["installed"] else "")
+                + (" · GGML 常驻高速版就绪" if ggml_rt["fast_runtime"] else (" · GGML 旧版（建议升级）" if ggml_rt["installed"] else ""))
             ) if env_info["installed"] else (
-                "C++ GGML 量化引擎已就绪（支持 Vulkan 显卡与高速 CPU）" if ggml_rt["installed"] else "点击下方「一键配置」自动安装"
+                "C++ GGML 常驻高速引擎已就绪（支持 Vulkan 显卡与高速 CPU）" if ggml_rt["fast_runtime"] else (
+                    "旧版 GGML 引擎可用，建议点击「一键配置」升级至常驻高速版" if ggml_rt["installed"] else "点击下方「一键配置」自动安装"
+                )
             ),
         },
         {
